@@ -34,15 +34,19 @@ else is deterministic code.
    - Notes to the people running the slides are followed and taken off the slides. `첨부한 이미지
      띄워주세요` (or `포스터 화면에 띄워 주시기 바랍니다`, `웹자보 띄워주세요`, …) shows the item as its poster;
      `QR코드 화면에 띄워 주세요` puts its QR code on its text slide; `텍스트로 띄워 주세요` keeps it as text.
-     Notes not to show something are followed too: `QR은 안 띄워도 돼요` leaves the QR code out, and
-     `포스터는 띄우지 마세요` keeps the item as text. Only the note is removed: in
+     Notes not to show something are followed too: `QR은 안 띄워도 돼요` leaves the QR code out,
+     `포스터는 띄우지 마세요` keeps the item as text, and `포스터 말고 QR코드만 띄워 주세요` shows the QR code
+     but not the poster. Only the note is removed: in
      `1월 10일까지 신청해 주세요. (QR코드 띄워 주세요)` the sign-up stays. A note after the ● title works
      too. A request to show something elsewhere (`인증 사진을 단톡방에 띄워 주세요`) is meant for the
      congregation and stays on the slide, and so does a promise (`뽑힌 사진은 화면에 띄워 줄게요`). The
      report lists every note it followed.
-   - Each picture on the card is taken for a QR code or a poster by its caption, else by its file
-     name, else by its pixels (a QR code's corner squares). It goes to the item its caption or file
-     name names. An unnamed poster goes to an item whose note asks for a picture. An unnamed QR code
+   - Each picture on the card is taken for a QR code or a poster by its caption, else by its pixels
+     when they show a QR code's corner squares (also on a coloured frame or card, or in a phone
+     screenshot; a small code printed on a poster leaves it a poster), else by its file name, else by
+     its colour and shape. It goes to the item its caption or file name names; a file name counts
+     only where its words begin words of a title, and words like `캡처`, `다운로드` or `오후` say
+     nothing. An unnamed poster goes to an item whose note asks for a picture. An unnamed QR code
      goes to the item whose note asks for one, else the one whose text points at a QR code, else the
      one mentioning a link or sign-up. When two items are equally likely, or a picture fits no item, it
      is left out and the report says so; when it had to guess, the report asks you to check.
