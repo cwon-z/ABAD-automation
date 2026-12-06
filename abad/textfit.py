@@ -105,23 +105,44 @@ BRACKETS = set("()[]{}<>「」『』")
 
 
 def estimate_em(text: str, profile: Profile = GIMPO) -> float:
-    em = 0.0
+    units = _units_table(profile)
+    return sum(units.get(ch) or _units(ch, profile) for ch in text) / 100
+
+
+def em_prefix(text: str, profile: Profile = GIMPO) -> list[int]:
+    """Running widths in hundredths of an em: estimate_em(text[a:b]) == (p[b] - p[a]) / 100, exactly."""
+    units = _units_table(profile)
+    out = [0]
+    total = 0
     for ch in text:
-        if is_wide(ch):
-            em += 1.0
-        elif ch == " ":
-            em += profile.space
-        elif ch.isdigit():
-            em += profile.digit
-        elif ch.isalpha():
-            em += profile.upper if ch.isupper() else profile.lower
-        elif ch in NARROW_PUNCT:
-            em += profile.narrow
-        elif ch in BRACKETS:
-            em += profile.bracket
-        else:
-            em += profile.other
-    return em
+        total += units.get(ch) or _units(ch, profile)
+        out.append(total)
+    return out
+
+
+@lru_cache(maxsize=None)
+def _units_table(profile: Profile) -> dict[str, int]:
+    return {}
+
+
+def _units(ch: str, profile: Profile) -> int:
+    """One character's width in hundredths of an em. Whole numbers keep sums exact, whatever the order."""
+    if is_wide(ch):
+        em = 1.0
+    elif ch == " ":
+        em = profile.space
+    elif ch.isdigit():
+        em = profile.digit
+    elif ch.isalpha():
+        em = profile.upper if ch.isupper() else profile.lower
+    elif ch in NARROW_PUNCT:
+        em = profile.narrow
+    elif ch in BRACKETS:
+        em = profile.bracket
+    else:
+        em = profile.other
+    units = _units_table(profile)[ch] = round(em * 100)
+    return units
 
 
 def ad_body_capacity_em(size_pt: float, qr: bool) -> float:

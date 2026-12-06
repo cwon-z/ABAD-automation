@@ -18,6 +18,7 @@ from abad.ads import (
     parse_ads,
     shorten_title,
     split_long_paras,
+    strip_notes,
     wrap_para,
     wrap_text,
 )
@@ -239,6 +240,33 @@ def _text(slide):
     ("포스터 띄워 줄 분을 찾습니다", False),
     ("인증 사진을 찍어 단톡방에 띄워 주세요.", False),  # sent to the group chat, not the screen
     ("행사 사진은 인스타에 띄워 주세요", False),
+    ("매일 읽은 뒤 인증 사진을 찍어 청년부 단체방에 띄워 주세요.", False),
+    ("공지방에 포스터 띄워 주세요.", False),
+    ("다음 주에 사진을 화면에 띄워 줄 거예요.", False),  # says what will happen; asks nothing
+    ("화면에 띄워 주시는 수요예배 순서를 참고해 주세요.", False),
+    ("풍선을 하늘에 띄워 주세요.", False),
+    # the place before 띄워 decides, not a word elsewhere in the line
+    ("밴드 모집 포스터 화면에 띄워 주세요.", True),
+    ("SNS 홍보 이미지 띄워주세요", True),
+    ("카톡으로 보내드린 이미지 띄워주세요", True),
+    ("인스타 홍보용 포스터 화면에 띄워 주세요", True),
+    ("단톡방에 올린 포스터 띄워 주세요", True),
+    # other ways of asking
+    ("포스터 띄워 줄래요?", True),
+    ("포스터 띄워 준다면 감사하겠습니다.", True),
+    ("포스터를 띄워서 광고해 주세요.", True),
+    ("포스터 띄우고 광고는 짧게 해 주세요.", True),
+    ("포스터 띄우기 부탁드립니다.", True),
+    ("이미지 띄워 부탁드립니다.", True),
+    ("포스터를 띄워 주시는 것이 좋겠습니다.", True),
+    # other words for the picture
+    ("웹자보 띄워주세요", True),
+    ("배너 띄워 주세요", True),
+    ("홍보물 화면에 띄워 주세요", True),
+    ("카드뉴스 띄워주세요", True),
+    ("QR코드가 들어간 포스터를 띄워 주세요", True),
+    ("포스터 첨부했습니다. 띄워주세요.", True),  # the request names nothing: the sentence before does
+    ("띄워 주세요. 포스터 첨부했습니다.", True),
 ])
 def test_only_display_instructions_are_image_requests(line, asks):
     assert is_image_request(line) is asks
@@ -251,9 +279,42 @@ def test_only_display_instructions_are_image_requests(line, asks):
     ("화면에 띄워 주시는 QR코드로 신청해 주세요.", ""),
     ("신청 링크 https://forms.gle/AbQrSt 를 단톡방에 띄워 주세요", ""),
     ("아래 QR코드로 신청해 주세요.", ""),
+    ("화면에 띄워 주시는 수련회 안내 QR코드로 1월 10일까지 신청해 주세요.", ""),
+    ("휴대폰에 QR코드를 띄워 주세요.", ""),
+    ("QRcode 화면에 띄워 주세요", "qr"),
+    ("qr코드 띄워주세요", "qr"),
+    ("QR 이미지 띄워 주세요", "qr"),  # the QR code's own picture
+    ("아래 QR코드로 신청해 주세요. 꼭 띄워 주세요.", "qr"),
 ])
 def test_display_requests(line, kind):
     assert display_request(line) == kind
+
+
+@pytest.mark.parametrize("line,text,kinds", [
+    ("1월 10일까지 아래 QR코드로 신청해 주세요. (QR코드 화면에 띄워 주세요)", "1월 10일까지 아래 QR코드로 신청해 주세요.", {"qr"}),
+    ("1월 10일까지 아래 QR코드로 신청해 주세요. QR코드 화면에 띄워 주세요.", "1월 10일까지 아래 QR코드로 신청해 주세요.", {"qr"}),
+    ("회비는 3만 원입니다. 첨부한 포스터 띄워 주세요!", "회비는 3만 원입니다.", {"image"}),
+    ("(첨부한 포스터 띄워 주세요) 많은 참여 바랍니다.", "많은 참여 바랍니다.", {"image"}),
+    ("포스터 첨부했습니다. 화면에 띄워주세요.", "", {"image"}),
+    ("첨부한 포스터와 QR코드를 화면에 띄워 주세요", "", {"image", "qr"}),
+    ("아래 QR코드로 신청해 주세요.", "아래 QR코드로 신청해 주세요.", set()),
+    ("사진은 행사 후에 올려 드립니다. (QR코드 띄워 주세요)", "사진은 행사 후에 올려 드립니다.", {"qr"}),  # a promise stays
+    ("포스터 보내 드렸습니다. 띄워 주세요", "", {"image"}),
+])
+def test_only_the_note_is_taken_out_of_its_line(line, text, kinds):
+    assert strip_notes(line) == (text, kinds)
+
+
+def test_notes_on_their_own_lines_and_after_the_title():
+    items, _ = parse_ads("● 성경 읽기표 (이미지를 띄워주세요)\n"
+                         "● 성탄 발표회 - 2부 - 포스터 띄워주세요\n"
+                         "● 겨울 수련회\n1월 10일까지 신청해 주세요.\nQR코드 첨부했습니다.\n화면에 띄워 주세요.\n"
+                         "● 바자회\n포스터 첨부합니다.\n띄워 주세요.")
+    assert [(it.title, it.image_request, it.qr_request) for it in items] == [
+        ("성경 읽기표", True, False), ("성탄 발표회 - 2부", True, False), ("겨울 수련회", False, True),
+        ("바자회", True, False)]
+    assert [p.lines for p in items[2].paras] == [["1월 10일까지 신청해 주세요."]]  # the notes to the operators are gone
+    assert items[3].paras == []
 
 
 def test_a_request_to_show_the_qr_keeps_the_text_slide_and_puts_the_qr_on_it():
@@ -265,7 +326,7 @@ def test_a_request_to_show_the_qr_keeps_the_text_slide_and_puts_the_qr_on_it():
     assert "띄워" not in _text(signup) and "10일까지" in _text(signup)
     assert res.issues == ["캡션 없는 QR 이미지 'qr.png' 를 '겨울 수련회' 에 넣었습니다. 맞는지 확인해 주세요."]
     missing = build_ads(code, [])
-    assert missing.issues == ["광고 '겨울 수련회': 본문에 QR 언급이 있지만 QR 이미지가 없습니다."]
+    assert missing.issues == ["광고 '겨울 수련회': QR 코드를 띄워 달라고 했지만 QR 이미지가 없습니다."]
 
 
 def test_a_sentence_about_photos_stays_text_and_the_poster_goes_to_the_item_that_asks():
@@ -399,3 +460,92 @@ def test_a_day_and_its_weekday_stay_on_one_line():
         for qr in (False, True):
             lines = wrap_text(RUN_ON, ad_body_capacity_em(size, qr))
             assert not any(line.endswith(("15일", "17일")) for line in lines), (size, qr, lines)
+
+
+def test_a_note_sharing_a_line_with_the_sign_up_keeps_the_sign_up():
+    res = build_ads("● 겨울 수련회\n1월 10일까지 아래 QR코드로 신청해 주세요. (QR코드 화면에 띄워 주세요)",
+                    [_img("qr.png", 600, 600)])
+    (slide,) = res.slides
+    assert slide.qr is not None and _text(slide) == "1월 10일까지 아래 QR코드로 신청해 주세요."
+
+
+def test_the_qr_goes_to_the_part_that_names_it_not_the_part_with_the_note():
+    code = ("● 겨울 수련회\n- 일시: 2031년 1월 15일(수) 오후 7시\n(QR코드 띄워 주세요)\n"
+            "● 겨울 수련회\n아래 QR코드로 1월 10일까지 신청해 주세요.")
+    details, signup = build_ads(code, [_img("qr.png", 600, 600, "수련회")]).slides
+    assert details.qr is None and signup.qr is not None
+
+
+def test_a_captioned_qr_for_a_text_item_is_not_taken_for_a_poster():
+    code = ("● 성탄 축제\n첨부한 이미지 띄워주세요\n"
+            "● 성탄 축제 봉사자 모집\n아래 QR코드로 신청해 주세요.")
+    images = [_img("qr.png", 600, 600, "성탄 축제 봉사자 모집"), _img("poster.png", 1080, 1350)]
+    res = build_ads(code, images)
+    poster, signup = res.slides
+    assert isinstance(poster, AdImageLayout) and poster.image.name == "poster.png"
+    assert signup.qr is not None and signup.qr.name == "qr.png"
+    assert res.issues == []
+
+
+def test_an_uncaptioned_qr_goes_to_the_item_whose_note_asks_for_it():
+    code = ("● 찬양팀 모집\n지원은 이번 주까지 받습니다.\n(QR코드 띄워 주세요)\n"
+            "● 바자회\n물품 신청은 사무실에서 받습니다.")
+    res = build_ads(code, [_img("qr.png", 600, 600)])
+    assert res.slides[0].qr is not None and res.slides[1].qr is None
+    two = build_ads("● 찬양팀 모집\n지원해 주세요. (QR코드 띄워 주세요)\n● 성가대 모집\n지원해 주세요. (QR코드 띄워 주세요)",
+                    [_img("qr.png", 600, 600)])
+    assert all(s.qr is None for s in two.slides)
+    assert any("정하지 못했습니다" in i and "'찬양팀 모집'" in i and "'성가대 모집'" in i for i in two.issues), two.issues
+
+
+def test_a_qr_for_an_item_shown_as_its_picture_is_reported():
+    code = "● 성탄 축제\n첨부한 포스터와 QR코드를 화면에 띄워 주세요"
+    res = build_ads(code, [_img("poster.png", 1080, 1350, "성탄 축제"), _img("qr.png", 600, 600, "성탄 축제 QR")])
+    (slide,) = res.slides
+    assert isinstance(slide, AdImageLayout) and slide.image.name == "poster.png"
+    assert res.issues == ["QR 이미지 'qr.png' 는 이미지로 띄우는 '성탄 축제' 항목의 것으로 보여 넣지 않았습니다. "
+                          "필요하면 직접 넣어 주세요."]
+    res = build_ads(code, [_img("poster.png", 1080, 1350)])
+    assert res.issues == ["광고 '성탄 축제': QR 코드도 띄워 달라고 했지만, 이미지로 띄우는 항목이라 QR 코드는 따로 넣지 "
+                          "않았습니다. 확인해 주세요."]
+
+
+CLAUSES = [
+    "새해를 준비하는 시간으로 2027년 1월 15일(금)~17일(주일) 2박 3일 동안 수양관에서 진행되는데",
+    "외부 강사님을 모시고 말씀과 기도에 집중하는 시간을 가질 예정이며",
+    "12월 25일(금) 오후 2시~5시 본당에서 이어지는데",
+    "회비는 1인당 8만원(청년부 지원금 포함)이며",
+    "현장 결제는 어려우니 미리 입금해 주시고",
+    "조별 모임과 레크리에이션이 준비되어 있으며",
+    "저녁에는 찬양 집회가 이어지고",
+    "마지막 날에는 파송 예배로 모든 일정을 마무리하니",
+    "참가비는 3만 원(식사 포함)이고",
+    "오전 10시 ~ 오후 4시 사이에 등록 데스크를 운영하며",
+]
+
+
+def test_a_slide_never_ends_inside_a_range_or_before_brackets():
+    rng = random.Random(7)
+    for _ in range(40):
+        sentence = " ".join(rng.sample(CLAUSES, 8)) + " 많은 관심과 참여를 부탁드립니다"
+        for qr in (-1, 0):
+            pieces = [p.text for p in split_long_paras([AdPara("prose", [sentence])], qr_para=qr)]
+            assert " ".join(pieces) == sentence
+            for a, b in zip(pieces, pieces[1:]):
+                assert not b.startswith(("~", "(")) and not a.endswith(("~", "-")), (a, b)
+
+
+def test_a_long_list_in_one_sentence_is_cut_quickly():
+    body = "판매 품목은 " + ", ".join("떡빵귤차꿀"[k % 5] for k in range(150)) + " 입니다"
+    start = time.perf_counter()
+    res = build_ads("● 바자회\n" + body, [])
+    assert time.perf_counter() - start < 3.0
+    assert " ".join(_text(s) for s in res.slides) == body
+
+
+@pytest.mark.parametrize("amount", ["3만 원", "1만 5천 원", "2억 원", "30,000원"])
+def test_amounts_in_words_stay_on_one_line(amount):
+    text = f"이번 수련회 회비는 1인당 학생 {amount}, 청년 {amount}, 장년 {amount}이며 현장 등록도 가능합니다"
+    for cap in (15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 22.0):
+        lines = wrap_text(text, cap)
+        assert sum(line.count(amount) for line in lines) == 3, (cap, lines)

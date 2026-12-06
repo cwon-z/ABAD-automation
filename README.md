@@ -29,10 +29,17 @@ else is deterministic code.
    - Lyric text is sized so no line is wider than 11.6 in.
    - 광고 text is wrapped at natural points, never inside a date, time, phone number or amount.
    - A long 광고 item is split over several slides before its text is shrunk. A sentence too long
-     for one slide is cut where a reader would pause (a sentence end, a comma, ~며, ~고), not mid-phrase.
-   - QR codes and full-screen posters are placed by their captions. A note such as
-     `첨부한 이미지 띄워주세요` shows the item as its poster; `QR코드 띄워주세요` puts the QR code on
-     its text slide. Neither note appears on a slide.
+     for one slide is cut where a reader would pause (a sentence end, a comma, ~며, ~고), not mid-phrase,
+     and never inside a range such as `15일(금)~17일(주일)` or before a bracketed phrase.
+   - Notes to the people running the slides are followed and taken off the slides. `첨부한 이미지
+     띄워주세요` (or `포스터 화면에 띄워 주시기 바랍니다`, `웹자보 띄워주세요`, …) shows the item as its poster;
+     `QR코드 화면에 띄워 주세요` puts its QR code on its text slide. Only the note is removed: in
+     `1월 10일까지 신청해 주세요. (QR코드 띄워 주세요)` the sign-up stays. A note after the ● title works
+     too. A request to show something elsewhere (`인증 사진을 단톡방에 띄워 주세요`) is meant for the
+     congregation and stays on the slide.
+   - QR codes and posters are matched to items by their captions. An uncaptioned QR code goes to the
+     item whose note asks for one, else the one whose text mentions a QR code, else the one mentioning
+     a link or sign-up. If two items are equally likely, it is left out and the report says so.
    - A 광고 title too long for one line is shortened, first by rules and then, if needed, by Claude.
 4. **Checks the deck**: line widths, line counts, notes and QR size. It also renders preview contact
    sheets with LibreOffice.
