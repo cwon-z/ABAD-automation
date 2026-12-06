@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from abad.adnotes import ends_statement, find_notes, join_broken_notes, title_notes
+from abad.adnotes import ends_statement, find_notes, join_broken_notes, title_notes, without_team_talk
 
 
 @pytest.mark.parametrize("line", [
@@ -298,3 +298,342 @@ def test_dotted_leaders_and_decorations_are_read_quickly(line):
     ends_statement(line)
     find_notes(line + " QR 띄워 주세요")
     assert time.perf_counter() - start < 0.5
+
+
+# -- the fifth review: notes -----------------------------------------------------------------------------------------
+@pytest.mark.parametrize("line,kinds,text", [
+    # a clause saying the file was sent, or where it is, leads into the note
+    ("포스터 첨부했으니 띄워주세요", {"image"}, ""),
+    ("QR코드는 맨 아래에 있으니 띄워 주세요", {"qr"}, ""),
+    ("포스터 보내드렸으니 띄워 주세요", {"image"}, ""),
+    ("포스터 첨부했는데 띄워주세요", {"image"}, ""),
+    ("포스터 첨부했으니까 띄워 주세요", {"image"}, ""),
+    ("포스터 올려 두었으니 띄워 주세요", {"image"}, ""),
+    ("(포스터 첨부했으니 띄워주세요)", {"image"}, ""),
+    ("(QR코드는 맨 아래에 있으니 띄워 주세요)", {"qr"}, ""),
+    ("(포스터 올려 두었으니 띄워 주세요)", {"image"}, ""),
+    ("포스터 확인하시고 띄워 주세요", {"image"}, ""),
+    ("포스터 보내드려요 띄워주세요", {"image"}, ""),
+    ("카드 뉴스 첨부했으니 띄워 주세요", {"image"}, ""),
+    ("카드 뉴스 첨부했습니다. 띄워 주세요", {"image"}, ""),
+    ("QR코드는 크게 해서 띄워 주세요", {"qr"}, ""),
+    # a chat or a web site inside the note's own time or place
+    ("포스터는 찬양 밴드 순서 전에 띄워 주세요", {"image"}, ""),
+    ("포스터는 유튜브 생중계 시간에도 띄워 주세요", {"image"}, ""),
+    ("QR코드는 카톡 공지 후에 띄워 주세요", {"qr"}, ""),
+    ("QR코드는 유튜브 중계 때도 띄워 주세요", {"qr"}, ""),
+    ("포스터는 2부 예배 때도 띄워 주세요", {"image"}, ""),
+    ("QR코드는 예배 때마다 띄워 주세요", {"qr"}, ""),
+    ("포스터는 매주 광고 시간마다 띄워 주시면 됩니다", {"image"}, ""),
+    # what happens if it is not shown: it must be
+    ("QR 꼭 띄워 주세요. 띄워 주지 않으면 신청을 못 해요", {"qr"}, ""),
+    ("QR 띄워 주지 않으시면 신청이 어려워요ㅠㅠ", {"qr"}, ""),
+    ("QR 띄워 주지 않으면 안 돼요", {"qr"}, ""),
+    ("QR 띄우지 않으면 신청을 못 해요", {"qr"}, ""),
+    ("(QR 띄워 주지 않으면 신청을 못 해요)", {"qr"}, ""),
+    ("QR 안 띄우면 신청을 못 해요", {"qr"}, ""),
+    ("포스터 띄워 주세요. 풍선을 안 띄우면 행사가 심심해요", {"image"}, "풍선을 안 띄우면 행사가 심심해요"),
+    # ... but a wish not to show it is a refusal
+    ("포스터는 띄워 주지 마세요", {"no-image"}, ""),
+    ("포스터는 띄우지 않으면 좋겠어요", {"no-image"}, ""),
+    ("포스터는 안 띄우면 좋겠어요", {"no-image"}, ""),
+    # thanks for an event and apologies to the congregation stay; greetings and apologies to the team go
+    ("다들 고생 많았습니다! QR 띄워 주세요", {"qr"}, "다들 고생 많았습니다!"),
+    ("모두 수고 많았어요~ QR 띄워 주세요", {"qr"}, "모두 수고 많았어요~"),
+    ("정말 고생하셨습니다. QR 띄워 주세요", {"qr"}, "정말 고생하셨습니다."),
+    ("모두 수고 많았습니다! (QR 띄워 주세요)", {"qr"}, "모두 수고 많았습니다!"),
+    ("일정이 변경되었습니다. 죄송합니다. QR 띄워 주세요", {"qr"}, "일정이 변경되었습니다. 죄송합니다."),
+    ("늦게 공지해 드려 죄송합니다. QR 띄워 주세요", {"qr"}, "늦게 공지해 드려 죄송합니다."),
+    ("기도해 주셔서 감사합니다. QR 띄워주세요", {"qr"}, "기도해 주셔서 감사합니다."),
+    ("바자회에 참여해 주셔서 감사합니다. (QR 띄워 주세요)", {"qr"}, "바자회에 참여해 주셔서 감사합니다."),
+    ("수고 많으세요~ QR 띄워 주세요!", {"qr"}, ""),
+    ("미디어팀 고생 많으십니다! QR코드 띄워 주세요", {"qr"}, ""),
+    ("오늘도 수고 많으십니다~ QR 띄워 주세요", {"qr"}, ""),
+    ("늦게 보내 드려 죄송합니다. QR 띄워 주세요", {"qr"}, ""),
+    ("미디어팀 죄송하지만 QR 띄워 주세요", {"qr"}, ""),
+    ("미디어팀 늘 도와주셔서 감사합니다. QR 띄워 주세요", {"qr"}, ""),
+    ("방송실에 부탁드립니다 QR 띄워주세요", {"qr"}, ""),
+    # what is left out
+    ("QR 없이 텍스트로만 띄워 주세요", {"no-qr", "text"}, ""),
+    ("QR코드 없이 글만 띄워 주세요", {"no-qr", "text"}, ""),
+    ("(QR 없이 띄워 주세요)", {"no-qr"}, ""),
+    ("QR 제외하고 띄워 주세요", {"no-qr"}, ""),
+    ("QR코드는 제외하고 포스터만 띄워 주세요", {"image", "no-qr"}, ""),
+    ("포스터 첨부했습니다 (QR 없이 띄워 주세요)", {"image", "no-qr"}, ""),
+    ("포스터 말고요 QR코드만 띄워 주세요", {"no-image", "qr"}, ""),
+    ("QR 없이 화면에 띄워 주세요", {"image", "no-qr"}, ""),
+    ("포스터 없이 화면에 띄워 주세요", {"no-image"}, ""),
+    # ... also when it reads like the end of a sentence: what is left out leads into the note
+    ("포스터 말고요 띄워 주세요", {"no-image"}, ""),
+    ("신청 링크 없이요, 띄워 주세요", {"no-qr"}, ""),
+    ("QR 제외하고 화면에 띄워 주세요", {"image", "no-qr"}, ""),
+    ("QR 말고요 화면에 띄워 주세요", {"image", "no-qr"}, ""),
+    ("QR 없이도 신청할 수 있어요. 포스터 띄워 주세요", {"image"}, "QR 없이도 신청할 수 있어요."),
+    # each of the things listed
+    ("(포스터, QR 띄워 주세요)", {"image", "qr"}, ""),
+    ("(준비물: 성경, 필기도구, 증명사진, QR 띄워 주세요)", {"qr"}, ""),
+    # a label naming the team or a memo heads a note, not a detail
+    ("미디어팀: 2부 예배 때 QR 띄워 주세요", {"qr"}, ""),
+    ("방송실: 12월 20일까지 QR 띄워 주세요", {"qr"}, ""),
+    ("참고: 12월 20일까지만 QR 띄워 주세요", {"qr"}, ""),
+    ("요청: 2부 예배 때 QR 띄워 주세요", {"qr"}, ""),
+    ("부탁: 2부 때 QR 띄워 주세요", {"qr"}, ""),
+    ("→ 미디어팀: 12월 20일까지 QR 띄워 주세요", {"qr"}, ""),
+    ("※ 미디어팀: 3주 동안 QR 띄워 주세요", {"qr"}, ""),
+    ("1부: QR 띄워 주세요", {"qr"}, ""),
+    # after a detail's value, the note's own when, where and name go with it
+    ("- 마감: 12월 20일 화면 오른쪽 아래에 QR 띄워 주세요", {"qr"}, "- 마감: 12월 20일"),
+    ("- 마감: 12월 20일 홍보 이미지 띄워 주세요", {"image"}, "- 마감: 12월 20일"),
+    ("- 마감: 12월 20일 신청 링크 띄워 주세요", {"qr"}, "- 마감: 12월 20일"),
+    ("- 마감: 12월 20일 2부 예배 때 QR 띄워 주세요", {"qr"}, "- 마감: 12월 20일"),
+    ("- 마감: 12월 20일 광고 시간에 QR 띄워 주세요", {"qr"}, "- 마감: 12월 20일"),
+    ("- 회비: 3만 원 화면 오른쪽에 QR 띄워 주세요", {"qr"}, "- 회비: 3만 원"),
+    ("- 일시: 12월 24일 오후 7시 크게 포스터 띄워 주세요", {"image"}, "- 일시: 12월 24일 오후 7시"),
+    ("마감 12월 20일 - 2부 예배 후 QR 띄워 주세요", {"qr"}, "마감 12월 20일"),
+    ("- 마감: 12월 20일 · 2부 예배 후 QR 띄워 주세요", {"qr"}, "- 마감: 12월 20일"),
+    # a time takes the noun before it, and the service before that: the value is what is left
+    ("- 장소: 본당 광고 시간에 QR 띄워 주세요", {"qr"}, "- 장소: 본당"),
+    ("- 장소: 본당 광고 시간 동안 포스터 띄워 주세요", {"image"}, "- 장소: 본당"),
+    ("- 장소: 본당 광고 시간마다 QR 띄워 주세요", {"qr"}, "- 장소: 본당"),
+    ("- 대상: 청년부 전체 예배 전에 포스터 띄워 주세요", {"image"}, "- 대상: 청년부 전체"),
+    ("- 대상: 청년부 전체 2부 예배 때 포스터 띄워 주세요", {"image"}, "- 대상: 청년부 전체"),
+    ("- 장소: 본당 2부 예배때 포스터 띄워 주세요", {"image"}, "- 장소: 본당"),
+    ("- 대상: 청년부 전체 3주 동안 QR 띄워 주세요", {"qr"}, "- 대상: 청년부 전체"),
+    ("- 장소: 교회 앞마당에서 예배 전에 QR 띄워 주세요", {"qr"}, "- 장소: 교회 앞마당에서"),
+    ("- 대상: 광고 시간에 QR 띄워 주세요", {"qr"}, ""),
+    ("- 마감: 1부 - 2부 예배 전에 포스터 띄워 주세요", {"image"}, "- 마감: 1부 - 2부"),
+    ("- 대상: 1부 ~ 2부 광고 시간에 포스터 띄워 주세요", {"image"}, "- 대상: 1부 ~ 2부"),
+    # ... and the value stays whole: words, a place, a floor, a range, "까지만"
+    ("- 장소: 본당 QR 띄워 주세요", {"qr"}, "- 장소: 본당"),
+    ("- 문의: 청년부 간사 QR 띄워 주세요", {"qr"}, "- 문의: 청년부 간사"),
+    ("- 장소: 본당 화면에 QR 띄워 주세요", {"qr"}, "- 장소: 본당"),
+    ("- 대상: 청년부 전체 포스터 띄워 주세요", {"image"}, "- 대상: 청년부 전체"),
+    ("- 장소: 교회 앞마당에서 QR 띄워 주세요", {"qr"}, "- 장소: 교회 앞마당에서"),
+    ("- 장소: 본당 2층 QR 띄워 주세요", {"qr"}, "- 장소: 본당 2층"),
+    ("- 문의: 청년부 간사 (010-1234-5678) QR 띄워 주세요", {"qr"}, "- 문의: 청년부 간사 (010-1234-5678)"),
+    ("- 예배: 1부 - 2부 QR 띄워 주세요", {"qr"}, "- 예배: 1부 - 2부"),
+    ("- 예배: 1부 ~ 2부 QR 띄워 주세요", {"qr"}, "- 예배: 1부 ~ 2부"),
+    ("- 일시: 12월 24일 ~ 26일 홍보 이미지 띄워 주세요", {"image"}, "- 일시: 12월 24일 ~ 26일"),
+    ("- 마감: 12월 20일까지만 QR 띄워 주세요", {"qr"}, "- 마감: 12월 20일까지만"),
+])
+def test_notes_from_the_fifth_review(line, kinds, text):
+    found = find_notes(line)
+    assert (found.text, found.kinds, found.partial) == (text, kinds, False)
+
+
+@pytest.mark.parametrize("line", [
+    # what the congregation does with a photo or a form before 띄워
+    "인증 사진을 찍으시고 띄워 주세요",
+    "신청서를 작성해서 띄워 주세요",
+    "사진 찍어서 띄워 주세요",
+    "입장 QR코드가 휴대폰에 있으니 띄워 주세요",
+    "신청서가 아래에 있으니 띄워서 작성해 주세요",
+    # a chat or a web site as the place it is shown
+    "포스터는 카톡 공지방에 띄워 주세요",
+    "QR코드는 유튜브 채널에 띄워 주세요",
+    "인증 사진은 단톡방에 띄워 주세요",
+    "생각날 때마다 기도 제목을 단톡방에 띄워 주세요",
+    # on the congregation's own phone
+    "QR코드를 휴대폰에 띄우지 않으면 입장할 수 없습니다.",
+    # each other, not a place to show something
+    "서로 띄워 주세요",
+    "외로울 때도 서로 띄워 주세요",
+    "힘들 때마다 서로 띄워 주세요",
+    # what is left out is not a picture: the congregation's own sentence
+    "선물 대신, 소원 풍선을 띄워 주세요",
+])
+def test_lines_for_the_congregation_stay_after_the_fifth_review(line):
+    found = find_notes(line)
+    assert (found.text, found.kinds) == (line, set())
+
+
+@pytest.mark.parametrize("title,kept,kinds", [
+    # a mark written without spaces before the thing a note shows is a separator
+    ("여름 VBS/QR 띄워 주세요", "여름 VBS", {"qr"}),
+    ("성탄 발표회 12/24/QR 띄워주세요", "성탄 발표회 12/24", {"qr"}),
+    ("VBS/QR 띄워 주세요", "VBS", {"qr"}),
+    ("여름 VBS-포스터 띄워주세요", "여름 VBS", {"image"}),
+    # ... and one between two things to show joins them
+    ("성탄 발표회 포스터/QR 띄워주세요", "성탄 발표회", {"image", "qr"}),
+    ("성탄 발표회 - 포스터, QR 띄워주세요", "성탄 발표회", {"image", "qr"}),
+    # the other separators
+    ("여름 VBS / QR 띄워 주세요", "여름 VBS", {"qr"}),
+    ("성탄 발표회 | 포스터 띄워주세요", "성탄 발표회", {"image"}),
+    ("성탄 발표회: 포스터 띄워주세요", "성탄 발표회", {"image"}),
+    ("성탄 발표회 : 포스터 띄워주세요", "성탄 발표회", {"image"}),
+    ("성탄 발표회 ※ 이미지 띄워주세요", "성탄 발표회", {"image"}),
+    ("성탄 발표회 → 포스터 띄워주세요", "성탄 발표회", {"image"}),
+    ("성탄 발표회-포스터 띄워주세요", "성탄 발표회", {"image"}),
+    ("성탄 발표회 【포스터 띄워주세요】", "성탄 발표회", {"image"}),
+    ("성탄 발표회 <포스터 띄워주세요>", "성탄 발표회", {"image"}),
+    ("성탄 발표회 12/24 / QR 띄워주세요", "성탄 발표회 12/24", {"qr"}),
+])
+def test_title_separators_after_the_fifth_review(title, kept, kinds):
+    assert title_notes(title)[:2] == (kept, kinds)
+
+
+def test_a_sentence_broken_before_its_verb_is_left_to_the_card():
+    # join_broken_notes does not join a congregation sentence; the card keeps both halves (see test_ads)
+    lines = ["매일 읽은 뒤 인증 사진을 목장 단톡방에", "띄워 주세요."]
+    assert join_broken_notes(lines) == lines
+    assert join_broken_notes(["예배 후 마당에서 소원 풍선을 하늘 높이", "띄워 주세요!"]) == [
+        "예배 후 마당에서 소원 풍선을 하늘 높이", "띄워 주세요!"]
+
+
+@pytest.mark.parametrize("line,kinds,text", [
+    # a detail's value keeps its plain words: only the note's own when, where and how go with it
+    ("- 장소: 수양관 2층 세미나실 QR 띄워 주세요", {"qr"}, "- 장소: 수양관 2층 세미나실"),
+    ("- 장소: 본관 3층 청년부실 포스터 띄워 주세요", {"image"}, "- 장소: 본관 3층 청년부실"),
+    ("- 대상: 20세 이상 청년 누구나 QR 띄워 주세요", {"qr"}, "- 대상: 20세 이상 청년 누구나"),
+    ("- 시간: 오후 2시 이후 자유 참석 QR 띄워 주세요", {"qr"}, "- 시간: 오후 2시 이후 자유 참석"),
+    ("- 문의: 010-1234-5678 청년부 간사 QR 띄워 주세요", {"qr"}, "- 문의: 010-1234-5678 청년부 간사"),
+    ("- 회비: 3만 원 현장 납부 QR 띄워 주세요", {"qr"}, "- 회비: 3만 원 현장 납부"),
+    ("- 기간: 1월 2일부터 매일 새벽 QR 띄워 주세요", {"qr"}, "- 기간: 1월 2일부터 매일 새벽"),
+    ("- 장소: 본당 옆에 QR 띄워 주세요", {"qr"}, "- 장소: 본당 옆에"),
+    # ... under a time label a service time is the value; a time that says the announcements is the note's
+    ("- 일시: 2부 예배 후 QR 띄워 주세요", {"qr"}, "- 일시: 2부 예배 후"),
+    ("- 일시: 2부 예배 때 QR 띄워 주세요", {"qr"}, "- 일시: 2부 예배 때"),
+    ("- 모임: 매주 주일 2부 예배 후 QR 띄워 주세요", {"qr"}, "- 모임: 매주 주일 2부 예배 후"),
+    ("- 일시: 12월 24일 2부 예배 후 QR 띄워 주세요", {"qr"}, "- 일시: 12월 24일 2부 예배 후"),
+    ("- 일시: 12월 24일 예배 끝나고 QR 띄워 주세요", {"qr"}, "- 일시: 12월 24일 예배 끝나고"),
+    ("- 일시: 12월 24일 광고 시간에 QR 띄워 주세요", {"qr"}, "- 일시: 12월 24일"),
+    # ... the last thing in a list before the note, and a mark that sets the note off
+    ("- 준비물: 성경, 필기도구 QR 띄워 주세요", {"qr"}, "- 준비물: 성경, 필기도구"),
+    ("준비물: 성경, 필기도구, 세면도구 포스터 띄워 주세요", {"image"}, "준비물: 성경, 필기도구, 세면도구"),
+    ("- 장소: 본당, 2부 예배 때 QR 띄워 주세요", {"qr"}, "- 장소: 본당"),
+    ("- 마감: 12월 20일 ※ 신청 링크 띄워 주세요", {"qr"}, "- 마감: 12월 20일"),
+    ("- 마감: 12월 20일 ※ QR을 다시 띄워 주세요!!", {"qr"}, "- 마감: 12월 20일"),
+    # a label that only has a team or memo word in it is a detail; the team's own label heads a note
+    ("- 영상 제출: 12월 20일까지 QR 띄워 주세요", {"qr"}, "- 영상 제출: 12월 20일까지"),
+    ("- 방송 일시: 12월 24일 오후 7시 QR 띄워 주세요", {"qr"}, "- 방송 일시: 12월 24일 오후 7시"),
+    ("- 요청 사항: 12월 20일까지 회신 QR 띄워 주세요", {"qr"}, "- 요청 사항: 12월 20일까지 회신"),
+    ("- 영상 길이: 1분 이내 QR 띄워 주세요", {"qr"}, "- 영상 길이: 1분 이내"),
+    ("- 미디어팀: 2부 예배 때 QR 띄워 주세요", {"qr"}, ""),
+    ("방송실 요청: 2부 예배 때 QR 띄워 주세요", {"qr"}, ""),
+    # an apology to the congregation stays; one for sending the card late goes
+    ("결과 발표가 늦어져 죄송합니다. (QR 띄워 주세요)", {"qr"}, "결과 발표가 늦어져 죄송합니다."),
+    ("접수가 갑자기 마감되어 죄송합니다. (QR 띄워 주세요)", {"qr"}, "접수가 갑자기 마감되어 죄송합니다."),
+    ("회비 납부를 다시 요청드려 죄송합니다. (QR 띄워 주세요)", {"qr"}, "회비 납부를 다시 요청드려 죄송합니다."),
+    ("신청서를 늦게 보내 드려 죄송합니다. (QR 띄워 주세요)", {"qr"}, "신청서를 늦게 보내 드려 죄송합니다."),
+    ("급하게 부탁드려 죄송해요. QR 띄워 주세요", {"qr"}, ""),
+    ("포스터 늦게 보내 드려 죄송합니다. 띄워 주세요", {"image"}, ""),
+    # the file just sent, on the note's own line; not a picture put up somewhere for the congregation
+    ("포스터 올려 두었습니다. QR 띄워 주세요", {"qr"}, ""),
+    ("홍보 이미지 보내드려요 화면에 띄워 주세요", {"image"}, ""),
+    ("단체 사진은 청년부실에 올려 두었습니다. QR 띄워 주세요", {"qr"}, "단체 사진은 청년부실에 올려 두었습니다."),
+    ("신청서 양식 보내드려요. QR 띄워 주세요", {"qr"}, "신청서 양식 보내드려요."),
+    ("신청 링크는 따로 보내 드립니다. 포스터 띄워 주세요", {"image"}, "신청 링크는 따로 보내 드립니다."),
+    # asking leave not to show it, or wishing it were not shown, is a refusal
+    ("(QR은 이번 주는 띄우지 않으면 안 될까요?)", {"no-qr"}, ""),
+    ("포스터는 이번 주는 띄우지 않으면 안 될까요?", {"no-image"}, ""),
+    ("QR 띄우지 않으면 안 되나요?", {"no-qr"}, ""),
+    ("QR 안 띄우면 안 될까요?", {"no-qr"}, ""),
+    ("QR 띄우지 않으면 정말 안 될까요?", {"no-qr"}, ""),
+    ("포스터는 띄우지 않을 경우 더 좋아요", {"no-image"}, ""),
+    ("포스터는 띄우지 않으면 좋겠어요", {"no-image"}, ""),
+    # ... and what goes wrong if it is not shown asks for it, however the condition is spelled
+    ("QR 띄우지 않으면 안 돼요", {"qr"}, ""),
+    ("QR 안 띄우면 안 돼요!", {"qr"}, ""),
+    ("QR 띄우지 않을 경우 신청이 어려워요", {"qr"}, ""),
+    ("QR을 띄워 주지 않는다면 신청을 못 해요", {"qr"}, ""),
+    ("QR 띄워 주시지 않으면 신청이 어려워요", {"qr"}, ""),
+    ("QR 띄우지 않으시면 신청을 못 해요", {"qr"}, ""),
+    # a bare request later in the same note shows what the one before it named
+    ("(QR 꼭 띄워 주세요. 띄워 주지 않으면 신청을 못 해요)", {"qr"}, ""),
+    ("(QR 꼭 띄워 주세요. 꼭 띄워 주세요)", {"qr"}, ""),
+    ("(포스터 띄워 주세요. 다음 주부터는 안 띄워도 돼요)", {"image", "refused"}, ""),
+    # for how long, after what, and as it is
+    ("QR코드는 12월 20일까지만 띄워 주세요", {"qr"}, ""),
+    ("포스터는 이번 주까지만 띄워 주세요", {"image"}, ""),
+    ("포스터는 이번 주만 띄워 주세요", {"image"}, ""),
+    ("포스터는 3주간 띄워 주세요", {"image"}, ""),
+    ("포스터는 예배 끝나고 띄워 주세요", {"image"}, ""),
+    ("포스터는 밴드 공연 끝나고 띄워 주세요", {"image"}, ""),
+    ("포스터는 수정 없이 그대로 띄워 주세요", {"image"}, ""),
+])
+def test_notes_after_the_fifth_review_check(line, kinds, text):
+    found = find_notes(line)
+    assert (found.text, found.kinds, found.partial) == (text, kinds, False)
+
+
+@pytest.mark.parametrize("line", [
+    "자세한 안내 링크는 신청하신 분들께 따로 보내 드립니다.",
+    "수련회 사진은 다녀온 뒤 단체 사진으로 보내 드려요.",
+    "QR코드가 있는 안내지를 가정마다 보내 드립니다.",
+    "포스터는 각 목장에 한 장씩 보내 드립니다.",
+    "수련회 단체 사진은 청년부실에 올려 두었습니다.",
+])
+def test_sending_something_to_the_congregation_is_not_talk_to_the_team(line):
+    assert without_team_talk(line).text == line
+    assert without_team_talk("포스터 첨부했습니다.").text == ""
+
+
+@pytest.mark.parametrize("context,line", [
+    ("매일 읽은 뒤 인증 사진을 목장 단톡방에", "띄워 주세요."),
+    ("매일 읽은 뒤 인증 사진을 목장 단톡방에", "꼭 띄워 주세요."),
+    ("매일 읽은 뒤 인증 사진을 목장 단톡방에", "바로 띄워 주세요!"),
+    ("매일 읽은 뒤 인증 사진을 목장 단톡방에", "띄워 주시고, 서로 격려해 주세요."),
+    ("예배 후 마당에서 소원 풍선을 하늘 높이", "띄워 주세요!"),
+    ("인증 사진 찍어 단톡", "띄워 주세요"),
+    ("얼굴에 환한 미소를", "띄워 주세요"),
+])
+def test_the_end_of_a_sentence_for_the_congregation_is_not_a_note(context, line):
+    assert join_broken_notes([context, line]) == [context, line]
+    found = find_notes(line, context)
+    assert (found.text, found.kinds) == (line, set())
+
+
+@pytest.mark.parametrize("context,line,kinds", [
+    # a note broken over two lines is still a note, also when the line before it is not one by itself
+    ("포스터는 수정 없이 그대로", "띄워 주세요", {"image"}),
+    ("포스터 이번 주까지만", "띄워 주세요", {"image"}),
+    ("QR코드는 맨 아래에 있어요", "띄워 주세요", {"qr"}),
+    ("성경 구절을 화면에", "띄워 주세요", {"unclear"}),
+    ("- 회비: 3만 원", "띄워 주세요", {"unclear"}),
+])
+def test_a_bare_request_after_a_line_that_is_no_congregation_sentence_is_a_note(context, line, kinds):
+    found = find_notes(line, context)
+    assert (found.text, found.kinds) == ("", kinds)
+
+
+def test_a_note_broken_before_a_word_of_how_is_joined():
+    assert join_broken_notes(["QR코드를 화면에", "꼭 띄워 주세요."]) == ["QR코드를 화면에 꼭 띄워 주세요."]
+    assert join_broken_notes(["포스터는 수정 없이 그대로", "띄워 주세요"]) == ["포스터는 수정 없이 그대로 띄워 주세요"]
+
+
+@pytest.mark.parametrize("title,kept,kinds", [
+    # a mark between words of the title is part of it
+    ("청년부/대학부 연합 수련회 QR 띄워 주세요", "청년부/대학부 연합 수련회", {"qr"}),
+    ("1부/2부 성가대 모집 포스터 띄워주세요", "1부/2부 성가대 모집", {"image"}),
+    ("교사 모집(초등부/중등부) QR 띄워 주세요", "교사 모집(초등부/중등부)", {"qr"}),
+    ("청년부-대학부 연합 수련회 QR 띄워 주세요", "청년부-대학부 연합 수련회", {"qr"}),
+    # ... and one before the note's own words is a separator
+    ("성탄 발표회/텍스트로 띄워 주세요", "성탄 발표회", {"text"}),
+    ("성탄 발표회-홍보 포스터 띄워주세요", "성탄 발표회", {"image"}),
+    ("성탄 발표회/2부 예배 때 QR 띄워 주세요", "성탄 발표회", {"qr"}),
+    ("수련회 / /QR 띄워 주세요", "수련회", {"qr"}),
+])
+def test_title_marks_between_words_after_the_fifth_review_check(title, kept, kinds):
+    assert title_notes(title)[:2] == (kept, kinds)
+
+
+@pytest.mark.parametrize("line,kinds,text", [
+    # a playful spelling of the ending ends a statement as "주세요" does: what follows the note stays
+    ("QR 띄워 주세용 12월 20일까지 신청해 주세요", {"qr"}, "12월 20일까지 신청해 주세요"),
+    ("[포스터 보내드려요 띄워 주세용] 많은 참여 바랍니다!", {"image"}, "많은 참여 바랍니다!"),
+    ("QR은 안 띄워 주셔도 돼용 신청은 12월 20일까지!", {"no-qr"}, "신청은 12월 20일까지!"),
+    ("많이 와 주세용 포스터 띄워 주세요", {"image"}, "많이 와 주세용"),
+    ("포스터 띄워 주세용 신청은 사무실에서 받아용 감사합니당", {"image"}, "신청은 사무실에서 받아용"),
+    # ... and thanks or the file sent, in any spelling, go with the note
+    ("포스터 띄워 주세요 늘 고마워요~", {"image"}, ""),
+    ("포스터 띄워 주세용!! 포스터 보내드려용", {"image"}, ""),
+    ("포스터 띄워 주세용 고마워용", {"image"}, ""),
+    # keep: words that only end like that, and sentences for the congregation
+    ("QR 띄워 주세요 비용은 무료입니다", {"qr"}, "비용은 무료입니다"),
+    ("포스터 띄워 주세요 내용은 주보 참고", {"image"}, "내용은 주보 참고"),
+    ("포스터 띄워 주세요 고마운 분들께 감사 카드를 써 주세요", {"image"}, "고마운 분들께 감사 카드를 써 주세요"),
+    ("QR 띄워 주세요 신청 링크는 따로 보내드려용", {"qr"}, "신청 링크는 따로 보내드려용"),
+])
+def test_a_playful_spelling_ends_a_note_as_the_plain_one_does(line, kinds, text):
+    found = find_notes(line)
+    assert (found.text, found.kinds, found.partial) == (text, kinds, False)

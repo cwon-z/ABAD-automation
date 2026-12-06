@@ -907,6 +907,145 @@ def test_a_note_about_how_the_file_was_sent_to_the_team_goes_with_the_note():
     assert res.slides[0].paragraphs == [["1월 10일까지 신청해 주세요."]]
 
 
+def test_a_note_after_a_clause_about_the_file_is_followed():
+    res = build_ads("● 성탄 발표회\n12월 24일(목) 저녁 7시에 열립니다.\n포스터 첨부했으니 띄워주세요",
+                    [_img("poster.png", 1080, 1350)])
+    assert _layout(res) == [("IMG", "성탄 발표회", "poster.png")] and res.issues == []
+    res = build_ads("● 겨울 수련회\n12월 20일까지 신청해 주세요.\nQR코드는 맨 아래에 있으니 띄워 주세요",
+                    [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+    assert _layout(res) == [("TXT", "겨울 수련회", "qr.png")]
+    assert res.slides[0].paragraphs == [["12월 20일까지 신청해 주세요."]] and res.issues == []
+
+
+def test_a_note_to_the_team_under_a_label_leaves_nothing_on_the_slide():
+    code = ("● 겨울 수련회 신청\n1월 15일(금)부터 2박 3일 동안 양평에서 진행됩니다.\n- 회비: 8만 원\n"
+            "아래 QR코드로 1월 10일까지 신청해 주세요.\n미디어팀: 2부 예배 때 QR 띄워 주세요")
+    res = build_ads(code, [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+    assert _layout(res) == [("TXT", "겨울 수련회 신청", "qr.png")] and res.issues == []
+    assert "미디어팀" not in _text(res.slides[0]) and "예배 때" not in _text(res.slides[0])
+    # after a detail's value, only the value stays
+    code = ("● 겨울 수련회\n1월 15일(금)부터 2박 3일 동안 양평에서 진행됩니다.\n- 장소: 양평 수양관 QR 띄워 주세요\n"
+            "- 마감: 12월 20일 화면 오른쪽 아래에 QR 띄워 주세요")
+    res = build_ads(code, [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+    assert _layout(res) == [("TXT", "겨울 수련회", "qr.png")] and res.issues == []
+    assert res.slides[0].paragraphs[-2:] == [["- 장소: 양평 수양관"], ["- 마감: 12월 20일"]]
+
+
+def test_a_note_with_a_chat_in_its_time_is_followed():
+    res = build_ads("● 성탄 발표회\n12월 24일(목) 저녁 7시에 열립니다.\n포스터는 찬양 밴드 순서 전에 띄워 주세요",
+                    [_img("poster.png", 1080, 1350, "성탄 발표회 포스터")])
+    assert _layout(res) == [("IMG", "성탄 발표회", "poster.png")] and res.issues == []
+
+
+def test_a_congregation_sentence_broken_before_its_verb_stays_whole():
+    code = ("● 성경 통독 챌린지\n12월 한 달 동안 매일 성경을 읽습니다.\n매일 읽은 뒤 인증 사진을 목장 단톡방에\n띄워 주세요.\n"
+            "● 성탄 사진 공모전\n12월 20일까지 사진을 보내 주세요.")
+    res = build_ads(code, [_img("photo.png", 1080, 1350)])
+    assert _layout(res) == [("TXT", "성경 통독 챌린지", None), ("TXT", "성탄 사진 공모전", None)]
+    assert res.slides[0].paragraphs[-1] == ["매일 읽은 뒤 인증 사진을 목장 단톡방에", "띄워 주세요."]
+    assert res.issues == ["광고 카드의 캡션 없는 이미지 'photo.png' 는 어떤 항목에도 쓰이지 않았습니다."]
+    res = build_ads("● 성탄 소원 풍선\n예배 후 마당에서 소원 풍선을 하늘 높이\n띄워 주세요!", [])
+    assert res.slides[0].paragraphs == [["예배 후 마당에서 소원 풍선을 하늘 높이", "띄워 주세요!"]] and res.issues == []
+    # a bare request after a line that is not half a sentence is still a note
+    res = build_ads("● 겨울 수련회\n- 회비: 3만 원\n띄워 주세요", [])
+    assert res.slides[0].paragraphs == [["- 회비: 3만 원"]]
+    assert res.issues == ["광고 '겨울 수련회': 메모 '띄워 주세요' 는 슬라이드에서 뺐지만, 무엇을 띄우라는 것인지 몰라 광고는 "
+                          "평소대로 넣었습니다. 확인해 주세요."]
+
+
+def test_a_note_saying_what_happens_if_it_is_not_shown_asks_for_it():
+    for note in ("QR 꼭 띄워 주세요. 띄워 주지 않으면 신청을 못 해요", "(QR 띄워 주지 않으시면 신청이 어려워요ㅠㅠ)"):
+        res = build_ads(f"● 겨울 수련회\n12월 20일까지 신청해 주세요.\n{note}", [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+        assert _layout(res) == [("TXT", "겨울 수련회", "qr.png")]
+        assert res.slides[0].paragraphs == [["12월 20일까지 신청해 주세요."]] and res.issues == []
+
+
+def test_thanks_to_the_congregation_stay_whole_next_to_a_note():
+    res = build_ads("● 바자회\n바자회에 참여해 주셔서 감사합니다. (QR 띄워 주세요)", [_img("qr.png", 600, 600, "바자회 QR")])
+    assert _layout(res) == [("TXT", "바자회", "qr.png")]
+    assert res.slides[0].paragraphs == [["바자회에 참여해 주셔서 감사합니다."]] and res.issues == []
+
+
+def test_a_note_to_show_it_without_its_qr_withholds_the_qr():
+    for note in ("(QR 없이 텍스트로만 띄워 주세요)", "(QR코드 없이 글만 띄워 주세요)", "(QR 없이 띄워 주세요)"):
+        res = build_ads(f"● 겨울 수련회\n12월 27일까지 청년부실에서 신청해 주세요.\n{note}",
+                        [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+        assert _layout(res) == [("TXT", "겨울 수련회", None)]
+        assert res.slides[0].paragraphs == [["12월 27일까지 청년부실에서 신청해 주세요."]]
+        assert res.issues == ["QR 이미지 'qr.png' (캡션: '겨울 수련회 QR') 는 '겨울 수련회' 의 것으로 보이지만, QR 코드는 "
+                              "띄우지 않아도 된다는 메모가 있어 넣지 않았습니다."]
+
+
+def test_a_title_note_after_an_unspaced_mark_keeps_the_title_whole():
+    res = build_ads("● 여름 VBS/QR 띄워 주세요\n7월 20일까지 교육부실에서 신청해 주세요.", [_img("qr.png", 600, 600, "여름 VBS QR")])
+    assert _layout(res) == [("TXT", "여름 VBS", "qr.png")] and res.issues == []
+    res = build_ads("● 성탄 발표회 12/24/QR 띄워주세요\n12월 20일까지 신청해 주세요.",
+                    [_img("qr.png", 600, 600, "성탄 발표회 QR")])
+    assert _layout(res) == [("TXT", "성탄 발표회 12/24", "qr.png")] and res.issues == []
+
+
+def test_an_apology_or_a_promise_to_the_congregation_stays_next_to_a_note():
+    res = build_ads("● 성탄 사진 공모전 결과\n결과 발표가 늦어져 죄송합니다. (QR 띄워 주세요)\n수상작은 아래 QR코드로 확인해 주세요.",
+                    [_img("qr.png", 600, 600, "성탄 사진 공모전 QR")])
+    assert _layout(res) == [("TXT", "성탄 사진 공모전 결과", "qr.png")] and res.issues == []
+    assert res.slides[0].paragraphs[0] == ["결과 발표가 늦어져 죄송합니다."]
+    code = ("● 겨울 수련회 신청\n아래 QR코드로 1월 10일까지 신청해 주세요.\n자세한 안내 링크는 신청하신 분들께 따로 보내 드립니다.\n"
+            "(QR 띄워 주세요)")
+    res = build_ads(code, [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+    assert _layout(res) == [("TXT", "겨울 수련회 신청", "qr.png")] and res.issues == []
+    assert res.slides[0].paragraphs[-1] == ["자세한 안내 링크는 신청하신 분들께", "따로 보내 드립니다."]
+
+
+def test_a_detail_keeps_its_whole_value_in_front_of_a_note():
+    code = ("● 겨울 수련회\n1월 15일(금)부터 2박 3일 동안 진행됩니다.\n- 장소: 수양관 2층 세미나실 QR 띄워 주세요\n"
+            "- 준비물: 성경, 필기도구 QR 띄워 주세요\n- 영상 제출: 12월 20일까지 QR 띄워 주세요")
+    res = build_ads(code, [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+    assert _layout(res) == [("TXT", "겨울 수련회", "qr.png")] and res.issues == []
+    assert res.slides[0].paragraphs[1:] == [["- 장소: 수양관 2층 세미나실"], ["- 준비물: 성경, 필기도구"],
+                                            ["- 영상 제출: 12월 20일까지"]]
+
+
+def test_asking_leave_not_to_show_the_qr_withholds_it():
+    res = build_ads("● 겨울 수련회\n12월 20일까지 청년부실에서 신청해 주세요.\nQR은 이번 주는 안 띄우면 안 될까요?",
+                    [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+    assert _layout(res) == [("TXT", "겨울 수련회", None)]
+    assert res.slides[0].paragraphs == [["12월 20일까지 청년부실에서 신청해 주세요."]]
+    assert res.issues == ["QR 이미지 'qr.png' (캡션: '겨울 수련회 QR') 는 '겨울 수련회' 의 것으로 보이지만, QR 코드는 "
+                          "띄우지 않아도 된다는 메모가 있어 넣지 않았습니다."]
+
+
+def test_what_goes_wrong_without_the_qr_asks_for_it_however_it_is_spelled():
+    for code in ("● 겨울 수련회\n1월 10일까지 신청해 주세요.\nQR 띄우지 않을 경우 신청이 어려워요",
+                 "● 겨울 수련회\n1월 10일까지 신청해 주세요.\nQR을 띄워 주지 않는다면 신청을 못 해요",
+                 "● 겨울 수련회\n(QR 꼭 띄워 주세요. 띄워 주지 않으면 신청을 못 해요)\n1월 10일까지 신청해 주세요."):
+        res = build_ads(code, [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+        assert _layout(res) == [("TXT", "겨울 수련회", "qr.png")]
+        assert res.slides[0].paragraphs == [["1월 10일까지 신청해 주세요."]] and res.issues == []
+
+
+def test_a_note_saying_how_long_or_broken_over_two_lines_shows_the_poster():
+    for note in ("포스터는 이번 주까지만 띄워 주세요", "포스터는 수정 없이 그대로\n띄워 주세요", "포스터 이번 주까지만\n띄워 주세요"):
+        res = build_ads(f"● 겨울 수련회\n12월 20일까지 신청해 주세요.\n{note}", [_img("poster.png", 1080, 1350)])
+        assert _layout(res) == [("IMG", "겨울 수련회", "poster.png")] and res.issues == []
+
+
+def test_a_congregation_sentence_broken_before_a_word_of_how_stays_whole():
+    for verb in ("꼭 띄워 주세요.", "바로 띄워 주세요!"):
+        code = ("● 성경 통독 챌린지\n12월 한 달 동안 매일 성경을 읽습니다.\n매일 읽은 뒤 인증 사진을 목장 단톡방에\n"
+                f"{verb}\n● 성탄 사진 공모전\n12월 20일까지 사진을 보내 주세요.")
+        res = build_ads(code, [_img("photo.png", 1080, 1350)])
+        assert _layout(res) == [("TXT", "성경 통독 챌린지", None), ("TXT", "성탄 사진 공모전", None)]
+        assert res.slides[0].paragraphs[-1] == ["매일 읽은 뒤 인증 사진을 목장 단톡방에", verb]
+        assert res.issues == ["광고 카드의 캡션 없는 이미지 'photo.png' 는 어떤 항목에도 쓰이지 않았습니다."]
+
+
+def test_a_title_with_a_slash_between_its_words_stays_whole():
+    code = ("● 청년부/대학부 연합 수련회 QR 띄워 주세요\n1월 15일(금)부터 2박 3일 동안 진행됩니다.\n"
+            "아래 QR코드로 1월 10일까지 신청해 주세요.")
+    res = build_ads(code, [_img("qr.png", 600, 600, "연합 수련회 QR")])
+    assert _layout(res) == [("TXT", "청년부/대학부 연합 수련회", "qr.png")] and res.issues == []
+
+
 # -- the fourth review: which picture goes where ------------------------------------------------------------------
 CAMP = ("● 겨울 수련회\n1월 15일(금)부터 2박 3일간 수양관에서 열립니다.\n아래 QR코드로 12월 27일까지 신청해 주세요.\n"
         "● 새가족 환영\n이번 주 새로 오신 분들을 환영합니다.")

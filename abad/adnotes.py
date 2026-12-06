@@ -104,15 +104,21 @@ _PROMISE = re.compile(r"줄[게께]|준(대|답|다(?!면))|줍니다|줍시다|
 _REASON = re.compile(r"때문|위해|위한|위하")
 _ADNOMINAL_FORM = re.compile(r"주시?(는|던)|주신|주실|준|줄|주는")  # "띄워 주시는 …", "띄워 줄 …": describes what follows
 _TO_SOMEONE = re.compile(r"(주시?는|주시?던|주신|주실|준|줄)(분|사람)")  # "띄워 주실분 구합니다"
+# "…지 않으면", "…지 않을 경우", "…지 않는다면": what happens if it is not shown.
+_IF_NOT = r"(?:으시|으)면|(?:으실|을)\s*경우|(?:으신|는)다면"
 # Not to show something: "QR은 안 띄워도 돼요", "포스터는 띄우지 마세요", "띄울 필요 없어요", "띄워 주지 마세요",
-# "띄워 주시지 않아도 됩니다", "띄워 줄 필요 없어요", "띄우실 필요 없습니다", "띄우면 안 돼요".
-_REFUSAL = re.compile(r"띄(?:우|워\s*주)(?:시)?지\s*(?:않|말|마)|띄(?:울|우실|워\s*줄|워\s*주실)\s*필요(?:는|가|도)?\s*없"
-                      r"|띄우(?:시)?면\s*안\s*(?:되|돼|됩)")
+# "띄워 주시지 않아도 됩니다", "띄워 줄 필요 없어요", "띄우실 필요 없습니다", "띄우면 안 돼요"; not "띄우지 않으면".
+_REFUSAL = re.compile(rf"띄(?:우|워\s*주)(?:시)?지\s*(?:않(?!{_IF_NOT})|말|마)"
+                      r"|띄(?:울|우실|워\s*줄|워\s*주실)\s*필요(?:는|가|도)?\s*없|띄우(?:시)?면\s*안\s*(?:되|돼|됩)")
 _NOT = re.compile(r"(?:^|\s)안\s*$")  # "안 띄워도 돼요": 안 just before the verb
-# "안 띄우면 신청을 못 해요", "안 띄워 주시면 섭섭해요": what happens if it is not shown, which refuses nothing;
-# "안 띄우면 안 돼요" (_MUST_SHOW) is a double no, which asks for it.
-_IF_SHOWN = re.compile(r"띄(?:우(?:시)?면|워\s*주(?:시)?면)")
-_MUST_SHOW = re.compile(r"띄(?:우(?:시)?면|워\s*주(?:시)?면)\s*안\s*(?:되|돼|됩)")
+# What happens if it is not shown: "안 띄우면 신청을 못 해요", "띄워 주지 않으시면 신청이 어려워요", "띄우지 않을
+# 경우 …", "안 띄우면 안 돼요" ask for it; "안 띄우면 좋겠어요", "띄우지 않으면 됩니다", "띄우지 않으면 안 될까요?"
+# (_WISH: a wish, or leave asked) ask not to show it.
+_IF_SHOWN = re.compile(r"띄(?:우(?:시)?면|(?:울|우실)\s*경우|우신다면|워\s*주(?:시)?면|워\s*(?:줄|주실)\s*경우"
+                       r"|워\s*(?:준|주신)다면)")  # after 안
+_IF_NOT_SHOWN = re.compile(rf"띄(?:우|워\s*주)(?:시)?지\s*않(?:{_IF_NOT})")
+_WISH = re.compile(r"\s*(?:(?:더|훨씬|정말|너무|참|좀|오히려|차라리|그게|그편이)\s*)*"
+                   r"(?:좋|감사|고맙|되|될|돼|됩|괜찮|다행|어떨|어때|나을|낫|안\s*(?:될까|되나|될지|될는지|되는지))")
 NEGATIVE_KINDS = frozenset({"no-image", "no-qr", "refused"})
 _ASKS_IF_ABLE = re.compile(r"있(나|을까|으세요|으신가|으실까|어요\?|어\?|으면|으시면|을지|습니까|겠|으시겠|을는지)")
 
@@ -122,7 +128,9 @@ _AS_TEXT = re.compile(r"(텍스트|글|글자|글씨|문구|본문|내용|자막
                       r"|(텍스트|글자|글씨|문구)\s*(슬라이드|화면|장표|페이지)(로|으로)(만|도|는)?")
 _DEICTIC = re.compile(r"(이|그|저|요)(거|것|걸|게)(을|를|도|만|은|는|들)?|이걸|그걸|요걸")  # "이거 띄워 주세요": see around
 _PLACE = re.compile(r"(.+?)(에다가|에다|에서|에도|에는|에만|에|으로도|로도|으로|로)")
-_TIME_OR_PLACE = re.compile(r".+(에|에서|에다|에다가|에도|에는|에만|까지|부터|동안|때|때에|에서는|으로|로|로는|으로는|쯤|경)")
+# "서로" and "스스로" end in 로 but are people, not a direction: "외로울 때도 서로 띄워 주세요" is not a note
+_TIME_OR_PLACE = re.compile(r"(?!(?:서로|스스로)$).+(에|에서|에다|에다가|에도|에는|에만|까지|까지만|까지는|부터|부터는|동안|때|때에"
+                            r"|때도|에서는|으로|로|로는|으로는|쯤|경|마다)")
 _POSITION = re.compile(r"(오른쪽|왼쪽|우측|좌측|아래|위|하단|상단|옆|구석|가운데|중앙|모서리|맨|우하단|좌하단|우상단|좌상단"
                        r"|한쪽|전체|가득|꽉|뒤|앞|밑|끝)(쪽)?")
 _SKIP = re.compile(
@@ -134,9 +142,11 @@ _SKIP = re.compile(
     # how many: "하나만", "두 장만", "한 장씩"; and "스캔할 수 있도록", "보일 수 있게"
     r"|(\d+|한|두|세|네|다섯|하나|둘|셋|넷)?(개|장|번|가지|컷|페이지)?(만|씩|정도|다|도)|수|.+(할|될|볼|일)"
     r"|해서|하셔서"  # "QR코드는 크게 해서 띄워 주세요"
+    # for how long: "이번 주만", "3주간", "한 달 동안만", "2주씩"
+    r"|(\d+|한|두|세|네|이번|다음)?(주|주일|달|개월|일|시간|분)(만|간|동안|동안만|씩)"
 )
 # A time word on its own, which takes the nouns before it: "광고 시간 동안", "광고하는 동안", "광고 순서 때".
-_DURING = re.compile(r"동안|동안에|동안은|내내|중|중에|중에는|때|때는|때만|전|후|이후|직전|직후|사이")
+_DURING = re.compile(r"동안|동안에|동안은|내내|중|중에|중에는|때|때는|때만|때도|전|후|이후|직전|직후|사이|끝나고|마치고|끝나면|마치면")
 _ADDRESSEE = re.compile(r"(미디어\s*팀|방송\s*팀|영상\s*팀|자막\s*팀|PPT\s*팀|담당자?|.+님들?)(께서|께|이|가|은|는|에서)?")
 # "첨부한 거", "아래 올려 드린 것", "첨부해 드린 자료": the attachment, whatever it is.
 _ATTACHED_THING = re.compile(r"(거|것|걸|자료)(을|를|도|만|은|는)?")
@@ -155,38 +165,93 @@ _REFERENCE_ONLY = re.compile(r"참고(용|로만|만)")  # "포스터는 참고�
 # Words to the team around a note.
 _TO_TEAM = re.compile(
     r"(미디어|방송|영상|자막|음향|PPT|피피티)\s*팀\s*(여러분|분들|님)?\s*(께|에게)?\s*((오늘도|늘|항상|정말|매번|매주)\s*)*"
-    r"(수고|감사|고맙|부탁|확인|고생|안녕)"
-    # thanks that are all the piece says: not a sentence about someone's work ("함께 수고해 주실 봉사자를 모집합니다")
+    r"(수고|감사|고맙|고마[워웠]|부탁|확인|고생|안녕)"
+    r"|(미디어|방송|영상|자막|음향|PPT|피피티)\s*(팀|실)\s*(에|에게|께)\s*(부탁|요청)\s*드"  # "방송실에 부탁드립니다"
+    # thanks that are all the piece says: not a sentence about someone's work ("함께 수고해 주실 봉사자를 모집합니다"),
+    # and a greeting, not thanks for an event ("다들 고생 많았습니다!", "정말 수고하셨습니다": the congregation's)
     r"|^((오늘도|늘|항상|정말|매번|매주|다들|모두)\s*)*(수고|고생)\s*(가\s*)?"
-    r"(많으세|많으십|많습니|많아요|많았|하세요|하십니|하셨|해요|해\s*주세요|하셔요)\S*$",
+    r"(많으세|많으십|많습니|많아요|하세요|하십니|해요|해\s*주세요|하셔요)\S*$",
     re.IGNORECASE,
 )
 _TEAM_NAME = re.compile(r"(미디어|방송|영상|자막|음향|PPT|피피티)\s*(팀|실)", re.IGNORECASE)
-_THANKS_ONLY = re.compile(r"((정말|늘|항상|미리|모두|다들|너무|매번|많이|진심으로)\s*)*(감사|고맙|부탁)\S*")
+_THANKS_ONLY = re.compile(r"((정말|늘|항상|미리|모두|다들|너무|매번|많이|진심으로)\s*)*(감사|고맙|고마[워웠]|부탁)\S*")
 _ATTACHED = re.compile(
     r"첨부(했|합|해\s*드|드|해\s*(놨|놓았|뒀|두었)|하였|한\s*(거|것)|된\s*(거|것))"
     r"|넣어\s*(두었|뒀|놓았|놨|드렸|드립)|올렸|보냈|(올려|보내)\s*드렸"
 )
+# What was just done with the file, said on a note's own line: "포스터 올려 두었으니 띄워 주세요", "포스터
+# 보내드려요 띄워주세요". On a line of their own these tell the congregation what they will be sent or where
+# something is ("안내 링크는 신청하신 분들께 보내 드립니다", "단체 사진은 청년부실에 올려 두었습니다").
+_JUST_SENT = re.compile(r"올려\s*(두었|뒀|놓았|놨)|보내\s*드(려요|려용|립니다)")
+_HERE_NOW = re.compile(r"같이|함께|여기|지금|방금|이렇게|다시|미리|먼저|따로")
 _LOCATION_TALK = re.compile(r"(아래|하단|밑|위|상단|맨\s*(아래|밑|위)|끝)\s*(에|쪽|에도)?\s*(있|넣|첨부|붙|두었|뒀|올렸|올려\s*(두|놓))")
+# A clause before 띄워 that checks the file or says it is there: "포스터 확인하시고", "QR코드도 있으니".
+_FILE_VERB = re.compile(r"확인|(?:^|\s)있\S*$")
 _ASKS_CONGREGATION = re.compile(
     r"(신청|등록|접수|참여|참석|문의|입금|제출|작성|스캔|접속)\S*\s*(해\s*)?(주세요|주시기|바랍니다|하세요|부탁)"
     rf"|({_QR_WORD}|링크)\S*\s*(로|으로)\s*(신청|등록|접수|참여)",
     re.IGNORECASE,
 )
 _CONNECTIVE = re.compile(r"(시고|시며|시면|셔서|하고|하며|하면|해서|해야|되고|되며|되면|돼서|있고|있으며|있으면|없고|없으며"
-                         r"|없으면|는데|지만|으니|으며|으면|니까|으므로|므로)$")
-# The request's own 면 ("띄워 주시면 됩니다", "띄워줬으면 좋겠습니다", "안 띄우면 안 돼요"): the note goes on.
-_SHOW_IF_END = re.compile(r"띄(?:[워어](?:\s*(?:놓아|놔|두어|둬))?\s*(?:주|줘|줬)\S*|우(?:시)?면)$")
-# Said to the team before a note on its line: "가능하면", "번거로우시겠지만", "미디어팀,", "방송실 →".
-_OPENER = re.compile(r"(혹시\s*)?(가능|괜찮|번거로|바쁘|죄송|실례)\S*"
+                         r"|없으면|는데|(?<!까)지만|으니|으며|으면|니까|으므로|므로)$")  # not "20일까지만": only until
+# The end of a clause that leads into 띄워: "첨부했으니", "있는데", "확인하시고", "올렸고".
+_CLAUSE_END = re.compile(rf"{_CONNECTIVE.pattern}|[었았였했렸뒀놨]고$")
+# The request's own 면 ("띄워 주시면 됩니다", "띄워줬으면 좋겠습니다", "안 띄우면 안 돼요", "띄워 주지 않으면 신청을
+# 못 해요"): the note goes on.
+_SHOW_IF_END = re.compile(rf"띄(?:[워어](?:\s*(?:놓아|놔|두어|둬))?\s*(?:주|줘|줬)\S*|우(?:시)?면)$|{_IF_NOT_SHOWN.pattern}$")
+# Said to the team before a note on its line: "가능하면", "번거로우시겠지만", "미디어팀 죄송하지만", "방송실 →".
+_OPENER = re.compile(r"((미디어|방송|영상|자막|음향|PPT|피피티)\s*(팀|실)(\s*(여러분|님|분들))?\S*\s+)?"
+                     r"(혹시\s*)?(가능|괜찮|번거로|바쁘|죄송|실례)\S*"
                      r"|(미디어|방송|영상|자막|음향|PPT|피피티)\s*(팀|실)(\s*(여러분|님|분들))?\S*", re.IGNORECASE)
-# What a note shows instead of: "포스터 말고, QR코드만 띄워 주세요".
-_INSTEAD = re.compile(r"\s*(말고|대신|대신에|빼고|말구|아니고)$")
-_INSTEAD_OF = re.compile(r"(\S+?)\s*(?:말고|대신에?|빼고|말구|아니고)(?=[\s,]|$)")  # not "포스터 말고도"
+# Sorry for sending the card late or in a hurry, to the team on a note's line: "늦게 보내 드려 죄송합니다",
+# "포스터 급하게 부탁드려 죄송해요"; nothing but the file is named before it. Not an apology to the congregation
+# ("결과 발표가 늦어져 죄송합니다", "늦게 공지해 드려 죄송합니다", "신청서를 늦게 보내 드려 죄송합니다").
+_SORRY_FOR_CARD = re.compile(
+    r"((미디어|방송|영상|자막|음향|PPT|피피티)\s*(팀|실)\S*\s+)?(\S*(포스터|이미지|사진|QR|큐알|링크|자료|파일|광고|원고)\S*\s+)*"
+    r"((너무|많이|조금)\s+)?(늦게|급하게|급히|갑자기|촉박하게)\s*(보내|보냈|전달|첨부|올려|올렸|부탁|요청)\S*(\s+드\S*)?"
+    r"\s+(\S+\s+)?(죄송|미안)",
+    re.IGNORECASE,
+)
+# What a note shows instead of, or leaves out: "포스터 말고요, QR코드만 띄워 주세요", "QR 없이 띄워 주세요".
+_INSTEAD = re.compile(r"\s*(말고|대신|대신에|빼고|말구|아니고|없이|제외하고)요?$")
+_INSTEAD_OF = re.compile(rf"((?:{_QR_WORD})\s*코드|\S+?)\s*(?:말고|대신에?|빼고|말구|아니고|없이|제외하고)요?(?=[\s,]|$)",
+                         re.IGNORECASE)  # not "포스터 말고도", "QR 없이도"
+_LEFT_OUT = re.compile(r"말고|대신|빼고|말구|아니고|없이|제외하고")  # checked first: _INSTEAD_OF is slow on a long word
 # A detail line ("- 일시: 12월 24일(목) 저녁 7시 포스터 띄워 주세요", "신청 마감 12월 20일 QR코드 띄워 주세요"):
 # its value stays when a note follows it in the same piece.
 _LABELLED = re.compile(r"[^\s:：]{1,8}(\s[^\s:：]{1,8})?\s*[:：]|(신청\s*)?(마감|기한|기간|일시|날짜|시간|장소|회비|비용|참가비|일정)(은|는)?\s"
                        r"|(신청|접수|등록|모집|참가)(은|는)\s")
+# Not a detail but who the note is for, or that it is one, as the whole label: "미디어팀: 2부 예배 때 QR 띄워
+# 주세요", "방송실:", "참고:", "※ 미디어팀:"; not a detail's label with such a word in it ("영상 제출:", "요청 사항:").
+_MEMO_LABEL = re.compile(
+    r"(미디어|방송|영상|자막|음향|PPT|피피티)\s*(팀|실|담당자?)(\s*(여러분|님|분들))?(께|에게|에)?(\s*(참고|요청|부탁|메모))?"
+    r"|미디어|PPT|피피티|참고|요청|부탁|메모|비고",
+    re.IGNORECASE,
+)
+# A detail whose value can be words alone ("장소: 본당", "문의: 청년부 간사", "회비: 무료"); any other needs a number.
+_WORDY_FIELD = re.compile(r"장소|위치|문의|연락|대상|준비물|담당|강사|주제|일시|날짜|시간|일정|기간|마감|기한|회비|비용|참가비"
+                          r"|인원|정원|복장|모임|예배|신청|접수|등록|모집|방법")
+# A detail about when: a service time in its value is the value's ("일시: 2부 예배 후"), not the note's.
+_TIME_FIELD = re.compile(r"일시|날짜|시간|일정|기간|모임|예배|때")
+# What makes one name with the thing a note names: "홍보 이미지", "신청 링크", "참가 신청 QR".
+_NAME_PART = re.compile(r"홍보|신청|신청서|안내|행사|모집|등록|접수|참가|참여|광고|설문|후원")
+# How a note asks for it to be shown: "크게", "꼭", "같이", "선명하게". A detail's value has none of these.
+_HOW = re.compile(r"크게|작게|꼭|좀|좀더|더|잘|같이|함께|다시|바로|반드시|미리|먼저|따로|계속|그대로|꽉|가득|최대한|되도록"
+                  r"|가급적|무조건|일단|우선|살짝|조금|약간|한번|잠깐|잠시|제발|부디|꼭좀|.+하게")
+# At most two words of how before 띄 at the start of a line: "띄워 주세요.", "꼭 띄워 주세요.", "바로 띄워 주세요!".
+_LEAD_IN = re.compile(r"\s*((?:\S+\s+){0,2}?)띄")
+# What 띄우다 floats or sends rather than shows: "소원 풍선을 하늘 높이 띄워", "얼굴에 미소를 띄워", "분위기를 띄워".
+_FLOATED = re.compile(r"(소원)?(풍선|연|종이배|배|풍등|등불|소원등|드론|비행기|종이비행기|편지|엽서|미소|웃음|분위기|기분)"
+                      r"(을|를|은|는|도|만|이|가|에|에다)?")
+# A place on the screen; "앞", "옆", "위" and the like can also be where the event is ("본당 옆에").
+_ON_SCREEN = re.compile(r"(오른쪽|왼쪽|우측|좌측|하단|상단|구석|모서리|우하단|좌하단|우상단|좌상단|한쪽|전체|가득|꽉)(쪽)?")
+# A service or a week, which a time word can take: "2부 예배 때", "3주 동안".
+_SESSION = re.compile(r"\d+\s*(부|주|차|회차|주차|번째)\S*")
+_RANGE_MARK = re.compile(r"[-–—~～〜]+")
+# A mark that sets a note off: "마감: 12월 20일 ※ 신청 링크 띄워 주세요".
+_NOTE_MARK = re.compile(r"(?:[※→▶▷☞➡*★☆●○■□◆◇✔✓☑📌>]|=>|->)+")
+# The right side of a range: "오후 2시 - 5시", "12월 1일 - 12월 20일", "10:00 - 12:00"; not "12월 20일 - 2부 예배 후".
+_DATE_OR_TIME = re.compile(r"\d+\s*(월|일|시|분|:\d{2})|\d{1,4}\s*[./]\s*\d")
 _LIST_MARK = re.compile(r"^\s*([-*•·▪◦→▶☞➡](?=\s|[가-힣A-Za-z0-9(\[<\"'])|\d+[.)](?=\s|[가-힣])(?!\s*\d))\s*")
 _OPENERS, _CLOSERS = "(（[［【〈《<", ")）]］】〉》>"
 BRACKETED = re.compile(r"[(（\[［【〈《<]([^()（）\[\]［］【】〈〉《》<>]*)[)）\]］】〉》>]")
@@ -209,7 +274,7 @@ def find_notes(line: str, context: str = "") -> Notes:
     context is the line before: a bare "띄워 주세요" on a line of its own shows what that line names.
     A line with no note comes back unchanged.
     """
-    if not _DISPLAY_STEM.search(line):
+    if not _DISPLAY_STEM.search(line) or (context and _finishes(context, line)):
         return Notes(line)
     kinds: set[str] = set()
     removed: list[str] = []
@@ -253,14 +318,24 @@ def find_notes(line: str, context: str = "") -> Notes:
             is_note[k - 1] = True
             named = mention_kinds(before, reference=True)
             kinds.update(refused(named) if asked[k] <= NEGATIVE_KINDS else named)
+        elif _CLAUSE_END.search(_bare(before.split()[-1])) and _about_the_file(before):
+            is_note[k - 1] = True  # "포스터 확인하시고 꼭 띄워 주세요": the note's own clause
     if not kinds:
         return Notes(line)
-    for k in range(len(pieces) - 1, 0, -1):  # "가능하면 QR 띄워 주세요", "미디어팀, QR 띄워 주세요": the note's opener
-        if is_note[k] and not is_note[k - 1] and _OPENER.fullmatch(_bare(_unseparated(pieces[k - 1]))):
-            is_note[k - 1] = True
     for k, piece in enumerate(pieces):
-        if not is_note[k] and operator_talk(piece, same_line=True):
-            is_note[k] = True
+        if is_note[k] or not operator_talk(piece, same_line=True):
+            continue
+        j = k
+        while _only_thanks(piece) and j and not is_note[j - 1] and _dangles(pieces[j - 1]):
+            j -= 1  # "기도해 주셔서 | 감사합니다": thanks that end a sentence begun before them
+        if j == k or _TEAM_NAME.search(" ".join(pieces[j:k])):  # stays, unless it thanks the team
+            is_note[j : k + 1] = [True] * (k + 1 - j)
+    for k in range(len(pieces) - 1, 0, -1):  # "가능하면 QR 띄워 주세요", "미디어팀, QR 띄워 주세요": the note's opener
+        opener = _bare(_unseparated(pieces[k - 1]))
+        if is_note[k] and not is_note[k - 1] and _OPENER.fullmatch(opener) and not (
+            ends_statement(opener) and not all(is_note[: k - 1])  # "일정이 변경되었습니다. 죄송합니다.": theirs
+        ):
+            is_note[k - 1] = True
     pieces, is_note = _keep_values(pieces, is_note, asked)
     partial = any(is_note[k] and not is_note[k - 1] and _dangles(pieces[k - 1]) for k in range(1, len(pieces)))
     removed += [_unseparated(p) for p, gone in zip(pieces, is_note) if gone]
@@ -299,11 +374,9 @@ def note_kinds(text: str, neighbours: tuple[str, ...] = ()) -> set[str]:
         verb = DISPLAY_VERB.match(words, at)
         end = verb.end(1) if verb else m.end()
         negated = _NOT.search(words[start:at])
-        must = bool(negated and _MUST_SHOW.match(words, at))  # "QR 안 띄우면 안 돼요": show it
-        if negated and not must and _IF_SHOWN.match(words, at):  # "안 띄우면 신청을 못 해요": neither
-            start = end
-            continue
-        if not must and (negated or _REFUSAL.match(words, at)):  # "QR은 안 띄워도 돼요"
+        cond = _IF_NOT_SHOWN.match(words, at) or (_IF_SHOWN.match(words, at) if negated else None)
+        must = bool(cond) and not _WISH.match(words, cond.end())  # "QR 안 띄우면 신청을 못 해요": show it
+        if not must and (negated or cond or _REFUSAL.match(words, at)):  # "QR은 안 띄워도 돼요"
             before = words[start : start + negated.start()] if negated else words[start:at]
             if not _shown_elsewhere(before):
                 named = _object_kinds(before)
@@ -313,20 +386,25 @@ def note_kinds(text: str, neighbours: tuple[str, ...] = ()) -> set[str]:
                 kinds |= refused(named)
             start = end
             continue
-        before = words[start : start + negated.start()] if must else words[start:at]
+        before = words[start : start + negated.start()] if negated else words[start:at]
         if not (must or _is_request(words[at:])) or _shown_elsewhere(before):
             start = end
             continue
         named = _object_kinds(before)
-        if named is None:  # nothing named: what the sentence around it names
-            named = next((k for k in (mention_kinds(n) for n in (before, *neighbours) if n) if k), set())
+        # "포스터 말고 QR코드만 띄워 주세요", "QR 없이 띄워 주세요": not the poster, not the QR code
+        alts = _INSTEAD_OF.finditer(before) if _LEFT_OUT.search(before) else ()
+        left_out = [o for o in (_word_kinds(_bare(alt.group(1))) for alt in alts) if o]
+        gone = set().union(*left_out)
+        if named is None:  # nothing named: what the sentence around it names, but for what is left out
+            # "(QR 꼭 띄워 주세요. 띄워 주지 않으면 신청을 못 해요)": what the request before it in the same note showed
+            earlier = mention_kinds(before) or kinds - NEGATIVE_KINDS - {"unclear"}
+            named = next((k for k in (earlier - gone, *(mention_kinds(n) - gone for n in neighbours if n)) if k), set())
             if not named and _SCREEN_PLACE.search(before):
-                named = {"image"}
-            if not named:  # "띄워 주세요" on its own: a note, though what it asks for is not known
+                named = {"image"} - gone  # not "포스터 없이 화면에 띄워 주세요"
+            if not named and not gone:  # "띄워 주세요" on its own: a note, though what it asks for is not known
                 named = {"unclear"}
-        for alt in _INSTEAD_OF.finditer(before):  # "포스터 말고 QR코드만 띄워 주세요": not the poster
-            other = _word_kinds(_bare(alt.group(1)))
-            if other and not other & named:
+        for other in left_out:
+            if not other & named:
                 kinds |= refused(other)
         kinds |= named
         start = end
@@ -344,6 +422,8 @@ def mention_kinds(sentence: str, reference: bool = False) -> set[str]:
         if ends_statement(words[k]):
             continue
         named = _named_kinds(words, k)
+        if not named and k and _word_kinds(words[k - 1]) is None:
+            named = _word_kinds(words[k - 1] + words[k])  # "카드 뉴스 첨부했으니", as _object_kinds reads it
         if named:
             return named
     return set()
@@ -368,19 +448,32 @@ def operator_talk(piece: str, same_line: bool) -> bool:
         return False
     if _TO_TEAM.search(core):
         return True
-    if same_line and _THANKS_ONLY.fullmatch(core.rstrip(_PUNCT + "^ㅎㅋ♡♥ ")):
+    if same_line and (_only_thanks(core) or _SORRY_FOR_CARD.match(core)):
         return True
-    if same_line and re.search(r"안\s*" + _IF_SHOWN.pattern, core) and not ELSEWHERE.search(core):
-        return True  # "안 띄우면 신청을 못 해요", "안 띄우시면 안 돼요ㅠㅠ": why the note asks
     names = bool(QR_WORD.search(core) or PICTURE_NOUN.search(core) or LINK_NOUN.search(core)
                  or ATTACHMENT_NOUN.search(core))
-    if names and _ATTACHED.search(core) and _TEAM_NAME.search(core):
+    attached = bool(_ATTACHED.search(core)) or (same_line and _just_sent(core))
+    if names and attached and _TEAM_NAME.search(core):
         return True  # "QR코드는 미디어팀 단톡방에 올려 드렸어요": sent to the team, wherever
     if ELSEWHERE.search(core) or _ASKS_CONGREGATION.search(core):
         return False
-    return bool(_ATTACHED.search(core) and (names or "첨부" in core)) or (
+    return (attached and (names or "첨부" in core)) or (
         names and bool(_LOCATION_TALK.search(core) or _REFERENCE_ONLY.search(core))
     )
+
+
+def _just_sent(piece: str) -> bool:
+    """Whether a piece says the file was just sent or put up, naming nothing but the file before it:
+    "포스터 보내드려요", "홍보 이미지 보내드려요", "QR이랑 포스터 같이 올려 두었습니다"; not "단체 사진은
+    청년부실에 올려 두었습니다", "신청서 양식 보내드려요" or "신청 링크는 따로 보내 드립니다"."""
+    sent = _JUST_SENT.search(piece)
+    if not sent:
+        return False
+    words = [w for w in _words(piece[: sent.start()]) if not _HERE_NOW.fullmatch(w)]
+    # "홍보 이미지", "신청 QR": one name with the file; a link named so goes to the people who apply
+    named = [w for w, nxt in zip(words, [*words[1:], ""])
+             if not (_NAME_PART.fullmatch(w) and (PICTURE_NOUN.match(nxt) or QR_WORD.match(nxt)))]
+    return _only_names_something(" ".join(named))
 
 
 def title_notes(title: str) -> tuple[str, set[str], list[str]]:
@@ -401,11 +494,7 @@ def title_notes(title: str) -> tuple[str, set[str], list[str]]:
         return " "
 
     rest = _squeeze(BRACKETED.sub(aside, title))
-    # "1:1", "2026-2027", "D-30", "3/4분기", "10:30": a mark between two letters or digits is not a separator
-    seps = [m for m in _TITLE_SEP.finditer(rest)
-            if not (m.group() == m.group().strip() and 0 < m.start() and m.end() < len(rest)
-                    and rest[m.start() - 1].isascii() and rest[m.start() - 1].isalnum()
-                    and rest[m.end()].isascii() and rest[m.end()].isalnum())]
+    seps = [m for m in _TITLE_SEP.finditer(rest) if not _joins(rest, m)]
     cut = None
     if seps and (found := note_kinds(rest[seps[-1].end() :], (rest[: seps[-1].start()],))):
         kinds |= found
@@ -442,7 +531,7 @@ def join_broken_notes(lines: list[str]) -> list[str]:
         joined, end = lines[i], None
         for j in range(i + 1, min(i + 3, len(lines))):
             nxt = lines[j].strip()
-            if not nxt or not (_unclosed(joined) or (not ends_statement(joined) and nxt.startswith("띄"))):
+            if not nxt or not (_unclosed(joined) or (not ends_statement(joined) and _lead_in(nxt) is not None)):
                 break
             joined = joined.rstrip() + " " + nxt
             if not _unclosed(joined) and find_notes(joined).kinds:
@@ -503,8 +592,8 @@ def _shown_elsewhere(before: str) -> bool:
             continue
         if k < len(words) - 1 and (ends_statement(raw[k]) or raw[k].endswith((".", "!", "?"))):
             break  # an earlier sentence
-        if _is_adnominal(word):
-            return False
+        if _is_adnominal(word) or (_CLAUSE_END.search(word) and _sent(" ".join(words[: k + 1]))):
+            return False  # "단톡방에 올린 …", "카톡으로 보내드렸으니 …": where it was sent, not where it is shown
         place = _PLACE.fullmatch(word)
         if not place:
             continue
@@ -517,15 +606,63 @@ def _shown_elsewhere(before: str) -> bool:
     return False
 
 
+def _lead_in(line: str) -> str | None:
+    """The words of how before 띄 at the start of a line ("" for "띄워 주세요.", "꼭 " for "꼭 띄워 주세요."), or None
+    when the line starts some other way."""
+    lead = _LEAD_IN.match(line)
+    if not lead or not all(_HOW.fullmatch(w) or _SKIP.fullmatch(w) for w in map(_bare, lead.group(1).split())):
+        return None
+    return lead.group(1)
+
+
+def _finishes(context: str, line: str) -> bool:
+    """Whether a line starting at 띄 ends a sentence for the congregation begun on the line before: "매일 읽은 뒤
+    인증 사진을 목장 단톡방에" / "띄워 주세요.", "소원 풍선을 하늘 높이" / "꼭 띄워 주세요!". Such a line is not a
+    bare request to show what the line before names."""
+    lead = _lead_in(line)
+    if lead is None or len(_DISPLAY_STEM.findall(line)) > 1 or BRACKETED.search(line):
+        return False
+    first = find_notes(context).text.strip()
+    if not first or ends_statement(first):
+        return False  # a finished sentence: the line is a note of its own, about what that sentence names
+    return not find_notes(f"{first} {line.strip()}").kinds and _for_the_congregation(f"{first} {lead}")
+
+
+def _for_the_congregation(before: str) -> bool:
+    """Whether the words before 띄워 send or float something other than the slides: "인증 사진을 목장 단톡방에",
+    "인증 사진 찍어 단톡", "소원 풍선을 하늘 높이"; not "포스터는 수정 없이 그대로" or "성경 구절을 화면에", which
+    a note to the team broken over two lines can say too."""
+    if _shown_elsewhere(before):
+        return True
+    words = [w for w in map(_bare, before.split()) if w and not (_HOW.fullmatch(w) or _SKIP.fullmatch(w))]
+    if not words or SCREEN_WORD.search(before):
+        return False
+    if ELSEWHERE.search(words[-1]) and not _PLACE.fullmatch(words[-1]):
+        return True  # "사진 찍어 단톡 띄워 주세요", as _object_kinds reads it on one line
+    for word in reversed(words):
+        if ends_statement(word) or _word_kinds(word) is not None:
+            return False
+        if _FLOATED.fullmatch(word):
+            return True
+    return False
+
+
 def _object_kinds(before: str) -> set[str] | None:
     """What the words before 띄워 name as the thing to show; set() when it is something else, None when
     they name nothing ("화면에 크게 띄워 주세요")."""
     words = _words(before)
+    listed = [_word_kinds(_bare(p.strip())) if len(p.split()) == 1 else None for p in before.split(",")]
+    if len(listed) > 1 and all(k is not None for k in listed):  # "(포스터, QR 띄워 주세요)": each of them
+        return set().union(*listed)
     after_place = False
     for k in range(len(words) - 1, -1, -1):
         word = words[k]
         if _AS_TEXT.fullmatch(word) or (k and _AS_TEXT.fullmatch(f"{words[k - 1]} {word}")):
             return {"text"}
+        if (glued := _INSTEAD_OF.fullmatch(word)) and _word_kinds(glued.group(1)) is not None:
+            return _object_kinds(" ".join(words[:k]))  # "QR없이 띄워 주세요": what is left out is not shown
+        if k and _INSTEAD.fullmatch(word) and _word_kinds(words[k - 1]) is not None:
+            return _object_kinds(" ".join(words[: k - 1]))  # "QR 없이 띄워 주세요"
         named = _named_kinds(words, k)
         if named is not None:
             return named
@@ -537,9 +674,13 @@ def _object_kinds(before: str) -> set[str] | None:
             return _object_kinds(" ".join(words[:k])) or {"image"}  # "첨부한 거", "QR 첨부한 거"
         if k < len(words) - 1 and ends_statement(word):
             return None  # an earlier sentence ("QR 첨부했어요 띄워 주세요"): see mention_kinds
-        place = bool(_TIME_OR_PLACE.fullmatch(word) or _POSITION.fullmatch(word) or _DURING.fullmatch(word))
-        if ELSEWHERE.search(word) and not place:
-            return set()  # "사진 찍어 단톡 띄워 주세요"
+        if _CLAUSE_END.search(word) and _about_the_file(" ".join(words[: k + 1])):
+            return None  # "포스터 첨부했으니 띄워 주세요": what that clause names (see mention_kinds)
+        # "수정 없이 그대로", "빠짐없이": how, like a place word (what is left out was read above)
+        place = bool(_TIME_OR_PLACE.fullmatch(word) or _POSITION.fullmatch(word) or _DURING.fullmatch(word)
+                     or word.endswith("없이"))
+        if ELSEWHERE.search(word) and not place and not after_place:
+            return set()  # "사진 찍어 단톡 띄워 주세요"; not "카톡 공지 후에 띄워 주세요", a time
         if place or _SKIP.fullmatch(word) or _ADDRESSEE.fullmatch(word) or _is_adnominal(word):
             after_place = after_place or place
             continue
@@ -547,6 +688,21 @@ def _object_kinds(before: str) -> set[str] | None:
             continue  # "화면 오른쪽에", "광고 시간에", "광고 시간 동안": a noun before a place word belongs to it
         return set()
     return None
+
+
+def _about_the_file(clause: str) -> bool:
+    """Whether a clause before 띄워 says what was done with the file sent to the team, or where it is:
+    "포스터 첨부했으니", "QR코드는 맨 아래에 있으니", "포스터 확인하시고"; not "인증 사진을 찍으시고"."""
+    names = any(_word_kinds(w) is not None for w in _words(clause))
+    return bool(_sent(clause) and (names or "첨부" in clause)) or (
+        names and bool(_LOCATION_TALK.search(clause) or _FILE_VERB.search(clause))
+    )
+
+
+def _sent(clause: str) -> bool:
+    """Whether a clause leading into 띄워 on its line says the file was sent or put up: "첨부했으니",
+    "보내드렸으니", "올려 두었으니"."""
+    return bool(_ATTACHED.search(clause) or _JUST_SENT.search(clause))
 
 
 def _named_kinds(words: list[str], k: int) -> set[str] | None:
@@ -591,12 +747,9 @@ def _note_start(text: str) -> int | None:
     """Where the first note in text starts: at the words naming what to show, else at 띄워."""
     for m in _DISPLAY_STEM.finditer(text):
         negated = _NOT.search(text[: m.start()])
-        if negated and _IF_SHOWN.match(text, m.start()) and not _MUST_SHOW.match(text, m.start()):
-            continue  # "안 띄우면 신청을 못 해요"
         at = negated.start() if negated else m.start()
-        if not (negated or _REFUSAL.match(text, m.start()) or _is_request(text[m.start() :])) or _shown_elsewhere(
-            text[:at]
-        ):
+        if not (negated or _IF_NOT_SHOWN.match(text, m.start()) or _REFUSAL.match(text, m.start())
+                or _is_request(text[m.start() :])) or _shown_elsewhere(text[:at]):
             continue
         spans = [(w.start(), w.end()) for w in _WORD.finditer(text[:at])]
         start, named = at, False
@@ -610,19 +763,29 @@ def _note_start(text: str) -> int | None:
     return None
 
 
+# A playful spelling of a final ending ends a statement as the plain one does: "띄워 주세용", "안 띄워도 돼용",
+# "감사합니당". Only after a verb's syllable: not "내용", "비용", "참여".
+_PLAYFUL_END = re.compile(r"(?:(?<=[세줘셔돼되해려어아워와게래네예에])용|(?<=[세줘해돼려])여|(?<=세)[염욤]|(?<=니)당)(?=[^가-힣]*$)")
+
+
 def _pieces(text: str) -> list[str]:
     """A line cut where a note can end or start: after a sentence, after a word that ends a statement, a
     comma or a connective ending ("…신청해 주시고"), and before " / ", " | " and " - ".
 
     Not inside a dotted date ("2026. 12. 20.") or a range ("오후 2시 - 5시"), not after the request's own 면
-    ("띄워 주시면 됩니다"), and not after a connective that leads into 띄워 ("크게 해서 띄워 주세요")."""
+    ("띄워 주시면 됩니다"), not after a connective that leads into 띄워 ("크게 해서 띄워 주세요"), and not after
+    what a note leaves out ("포스터 말고요, 띄워 주세요")."""
     cuts = {m.start() for m in sentence_ends(text)}
     dates = [(d.start(), d.end()) for d in DOTTED_DATE.finditer(text)]
     for m in re.finditer(r"\S+(?=\s)", text):
         word = m.group()
         if word.endswith(".") and any(s < m.end() < e and text[m.end() :].lstrip()[:1].isdigit() for s, e in dates):
             continue  # "2026." and "12." in "2026. 12. 20."
-        if ends_statement(word) or word.endswith((",", ".", "!", "?", "。")):
+        glued = _INSTEAD_OF.fullmatch(_bare(word))
+        if _INSTEAD.fullmatch(_bare(word)) or (glued and _word_kinds(glued.group(1)) is not None):
+            continue  # "포스터 말고요 띄워 주세요", "QR없이요, 띄워 주세요": what is left out leads into the note
+        plain = _PLAYFUL_END.sub(lambda e: "다" if e.group() == "당" else "요", word)
+        if ends_statement(plain) or word.endswith((",", ".", "!", "?", "。")):
             cuts.add(m.end())
         elif _CONNECTIVE.search(_bare(word)) and not (
             (_bare(word).endswith("면") and _SHOW_IF_END.search(text[: m.end()]))  # not "띄워 주시고 …"
@@ -630,8 +793,11 @@ def _pieces(text: str) -> list[str]:
         ):
             cuts.add(m.end())
     for m in re.finditer(r"\s(?:[/|→]|[-–—])\s", text):
-        if m.group().strip() in "-–—" and re.search(r"\d\S*$", text[: m.start()]) and re.match(r"\d", text[m.end() :]):
-            continue  # a range: "오후 2시 - 5시", "12월 1일 - 12월 20일"
+        left, right = re.search(r"\d\S*$", text[: m.start()]), re.match(r"\d\S*", text[m.end() :])
+        if m.group().strip() in "-–—" and left and right:
+            units = [re.sub(r".*\d", "", side.group()) for side in (left, right)]  # "부" and "부" in "1부 - 2부"
+            if _DATE_OR_TIME.match(right.group()) or units[0] in ("", units[1]):
+                continue  # a range: "오후 2시 - 5시", "12월 1일 - 12월 20일", "1부 - 2부"
         cuts.add(m.start())
     out, start = [], 0
     for cut in sorted(cuts) + [len(text)]:
@@ -647,10 +813,17 @@ def _keep_values(pieces: list[str], is_note: list[bool], asked: list[set[str]]) 
     "- 일시: 12월 24일(목) 저녁 7시 포스터 띄워 주세요" keeps "일시: 12월 24일(목) 저녁 7시"."""
     out: list[str] = []
     gone: list[bool] = []
-    for piece, note, found in zip(pieces, is_note, asked):
+    for k, (piece, note, found) in enumerate(zip(pieces, is_note, asked)):
         bare = _unseparated(piece)
-        at = _note_start(bare) if note and found and _LABELLED.match(bare) else None
-        if at and re.search(r"\d", bare[:at]):
+        label = _LABELLED.match(bare) if note and found else None
+        at = _value_end(bare, label) if label else None
+        j = k
+        while note and found and not label and j and not is_note[j - 1] and pieces[j - 1].endswith(","):
+            j -= 1  # "준비물: 성경, | 필기도구 QR 띄워 주세요": the list's last item is in the note's piece
+            if label := _LABELLED.match(head := " ".join(_unseparated(p) for p in pieces[j:k])):
+                end = _value_end(f"{head} {bare}", label)
+                at = end - len(head) - 1 if end and end > len(head) + 1 else None
+        if at:
             cut = len(piece) - len(bare) + at
             out += [piece[:cut].rstrip(), piece[cut:]]
             gone += [False, True]
@@ -658,6 +831,79 @@ def _keep_values(pieces: list[str], is_note: list[bool], asked: list[set[str]]) 
             out.append(piece)
             gone.append(note)
     return out, gone
+
+
+def _value_end(line: str, label: re.Match[str]) -> int | None:
+    """Where the value of a detail line ends and the note after it starts: "마감: 12월 20일 | 화면 오른쪽 아래에 QR
+    띄워 주세요", "마감: 12월 20일 | 홍보 이미지 띄워 주세요", "장소: 수양관 2층 세미나실 | QR 띄워 주세요".
+
+    The note takes the words that make one name with what it names ("홍보 이미지"), and before them its own
+    where, when and how ("화면 오른쪽 아래에", "광고 시간에", "2부 예배 때", "크게"); every other word is the
+    value's ("세미나실", "청년 누구나", "현장 납부"). None when there is no value to keep ("미디어팀: 2부 예배 때
+    QR 띄워 주세요", "1부: QR 띄워 주세요")."""
+    at = _note_start(line)
+    if at is None or _MEMO_LABEL.fullmatch(re.sub(r"^[\s※→▶☞➡*•·-]+|[\s:：]+$", "", label.group())):
+        return None
+    spans = list(re.finditer(r"\S+", line[label.end() : at]))
+    raw = [m.group() for m in spans]
+    i = len(raw) - 1
+    if _word_kinds(_bare(line[at:].split()[0])) is not None:  # the note starts at what it names
+        while i >= 0 and _NAME_PART.fullmatch(_bare(raw[i])):
+            i -= 1
+    timed = bool(_TIME_FIELD.search(label.group()))
+    while i >= 0 and (j := _note_phrase(raw, i, timed)) is not None:
+        i = j - 1
+    while i >= 0 and _NOTE_MARK.fullmatch(raw[i]):
+        i -= 1  # the mark goes with the note it sets off
+    cut = label.end() + spans[i + 1].start() if i + 1 < len(spans) else at
+    value = line[label.end() : cut]
+    colon = label.group().rstrip().endswith((":", "："))
+    return cut if re.search(r"\d", value) or (colon and value.strip() and _WORDY_FIELD.search(label.group())) else None
+
+
+def _note_phrase(raw: list[str], i: int, timed: bool) -> int | None:
+    """Where the note's own phrase that ends at raw[i] starts: how ("크게", "꼭"), where on the screen ("화면
+    오른쪽 아래에") or when ("광고 시간에", "2부 예배 때", "3주 동안"). None when raw[i] is the value's: a number,
+    a mark, a plain word ("세미나실"), where the event is ("본당 옆에"), or under a time label a time that does
+    not say the announcements ("일시: 2부 예배 후")."""
+    words = [_bare(w) for w in raw]
+    word = words[i]
+    if not re.search(r"[A-Za-z가-힣]", word) or re.search(r"\d", word):
+        return None
+    if _HOW.fullmatch(word) or _TEAM_NAME.search(word):
+        return i
+    spot = _PLACE.fullmatch(word)
+    if SCREEN_WORD.search(word) or (spot and _POSITION.fullmatch(spot.group(1))):  # and the places before it
+        j = i
+        while j and (SCREEN_WORD.search(words[j - 1]) or _POSITION.fullmatch(words[j - 1])):
+            j -= 1
+        alone = j == i and not SCREEN_WORD.search(word) and not _ON_SCREEN.fullmatch(spot.group(1) if spot else word)
+        return None if alone and j and re.fullmatch(r"[가-힣A-Za-z]+", words[j - 1]) else j  # "본당 옆에": the value's
+    takes = _time_takes(word)
+    if not takes:
+        return None
+    j = i
+    while j and takes:  # what the time word takes: "광고 시간에", "2부 예배 때", "3주 동안"; not "1부 - 2부 예배 전에"
+        prev = words[j - 1]
+        if j >= 2 and _RANGE_MARK.fullmatch(raw[j - 2]) or not (
+            _SESSION.fullmatch(prev) or takes == "noun" and re.fullmatch(r"[가-힣A-Za-z]+", prev)
+        ):
+            break
+        j -= 1
+        takes = "noun" if prev in ("시간", "순서") else "" if _SESSION.fullmatch(prev) else "service"
+    if j == i and i and re.search(r"\d", raw[i - 1]) or timed and not any("광고" in w for w in words[j : i + 1]):
+        return None  # "20일 전에", "2시 이후"; "일시: 2부 예배 후": when the event is
+    return j
+
+
+def _time_takes(word: str) -> str:
+    """What a time word takes from the words before it: a noun ("예배 전에", "광고 시간에", "광고 시간 동안",
+    "3주 동안", "예배 끝나고"), or only a service when its noun is in it ("2부 예배때"); "" for no time word."""
+    place = _TIME_OR_PLACE.fullmatch(word)
+    stem = word[: place.start(1)] if place else word
+    if _DURING.fullmatch(word) or _DURING.fullmatch(stem) or stem in ("시간", "순서"):
+        return "noun"
+    return "service" if place and (place.group(1) in ("때", "때에", "때도", "동안") or stem.endswith(("시간", "순서"))) else ""
 
 
 def tidy(prefix: str, pieces: list[str]) -> str:
@@ -675,6 +921,47 @@ def tidy(prefix: str, pieces: list[str]) -> str:
     return prefix + text
 
 
+def _joins(title: str, mark: re.Match[str]) -> bool:
+    """Whether a mark in a title is part of it, not a separator before a note: one between two letters or digits
+    ("1:1", "2026-2027", "D-30", "3/4분기", "청년부/대학부 연합 수련회") or between two things to show
+    ("포스터/QR"); not one before the thing a note shows or before the note's own words ("여름 VBS/QR 띄워 주세요",
+    "성탄 발표회/텍스트로 띄워 주세요", "성탄 발표회-홍보 포스터 띄워주세요"), nor one with spaces around it."""
+    if mark.group() != mark.group().strip() or mark.start() == 0 or mark.end() == len(title):
+        return False
+    before = _TITLE_SEP.split(title[max(0, mark.start() - 40) : mark.start()])[-1].split()  # the word before it
+    nxt = _TITLE_SEP.search(title, mark.end())
+    after = title[mark.end() : nxt.start() if nxt else len(title)].split()  # the words up to the next mark
+    if not before or not after:
+        return False  # "수련회 / /QR 띄워 주세요": a mark next to another
+    if _word_kinds(after[0]) is not None:
+        return _word_kinds(before[-1]) is not None
+    left, right = title[mark.start() - 1], title[mark.end()]
+    if not (left.isalnum() and right.isalnum()):
+        return False
+    return (left.isascii() and right.isascii()) or not _starts_a_note(" ".join(after))
+
+
+def _starts_a_note(words: str) -> bool:
+    """Whether the words after an unspaced mark in a title, up to the next mark, start a note: "텍스트로 띄워
+    주세요", "홍보 포스터 띄워주세요", "2부 예배 때 QR 띄워 주세요"; not "대학부 연합 수련회 QR 띄워 주세요" or
+    "2부 성가대 모집 포스터 띄워주세요", where the title goes on before its note."""
+    at = _note_start(words)
+    if at is None:
+        return False
+    lead = [w for w in map(_bare, words[:at].split()) if w]
+    while lead and _NAME_PART.fullmatch(lead[-1]):
+        lead.pop()  # "홍보 포스터": one name with what the note shows
+    after_place = False
+    for word in reversed(lead):
+        place = bool(_TIME_OR_PLACE.fullmatch(word) or _POSITION.fullmatch(word) or _DURING.fullmatch(word))
+        how = _AS_TEXT.fullmatch(word) or SCREEN_WORD.search(word) or _HOW.fullmatch(word) or _SKIP.fullmatch(word)
+        if place or how:
+            after_place = after_place or place
+        elif not (after_place and not _PARTICLE_END.search(word)):  # "2부 예배 때": the nouns a time word takes
+            return False
+    return True
+
+
 def _only_names_something(piece: str) -> bool:
     """Whether a piece only names things to show: "포스터,", "첨부한 포스터와", "포스터 /"."""
     words = _words(_unseparated(piece))
@@ -682,6 +969,11 @@ def _only_names_something(piece: str) -> bool:
         w in _CONJUNCTION or _ATTACHED_MOD.fullmatch(w) or _word_kinds(_COORD_END.sub("", w) or w) is not None
         for w in words
     ) and any(_word_kinds(_COORD_END.sub("", w) or w) is not None for w in words)
+
+
+def _only_thanks(piece: str) -> bool:
+    """Whether a piece only thanks or asks: "감사합니다!", "미리 감사드려요^^", "부탁드립니다"."""
+    return bool(_THANKS_ONLY.fullmatch(_unseparated(piece).strip(_PUNCT + " ").rstrip(_PUNCT + "^ㅎㅋ♡♥ ")))
 
 
 def _dangles(piece: str) -> bool:
