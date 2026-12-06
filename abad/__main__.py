@@ -1,0 +1,93 @@
+"""Command line: `python -m abad run|serve|fetch|compare`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="abad", description="Build the weekly 자막2 deck from Notion.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="build one deck now")
+    run.add_argument("--date", help="service date YYYY-MM-DD (default: the coming Sunday)")
+    run.add_argument("--no-ai", action="store_true", help="don't read sheet music with AI")
+    run.add_argument("--no-render", action="store_true", help="skip the LibreOffice preview")
+    run.add_argument("--service-json", type=Path, help="rebuild from a saved service.json instead of Notion")
+    run.add_argument("--arrangements", type=Path, help="JSON file of hand-written arrangements by song title")
+
+    serve = sub.add_parser("serve", help="run the HTTP API")
+    serve.add_argument("--host", default="0.0.0.0")
+    serve.add_argument("--port", type=int, default=8000)
+
+    fetch = sub.add_parser("fetch", help="only read Notion and save service.json")
+    fetch.add_argument("--date", help="service date YYYY-MM-DD (default: the coming Sunday)")
+
+    compare = sub.add_parser("compare", help="compare a deck with a reference deck, slide by slide")
+    compare.add_argument("reference", type=Path)
+    compare.add_argument("deck", type=Path)
+
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    if args.command == "compare":
+        from .compare import compare_decks
+
+        result = compare_decks(args.reference, args.deck)
+        print("\n".join(result.lines()))
+        return 0 if result.same else 1
+
+    from .config import load_settings
+
+    settings = load_settings()
+
+    if args.command == "serve":
+        if not settings.api_token and not settings.allow_no_auth:
+            print("Set ABAD_API_TOKEN (or ABAD_ALLOW_NO_AUTH=1 on a private network) before serving.", file=sys.stderr)
+            return 2
+        import uvicorn
+
+        from .server import create_app
+
+        uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level="info")
+        return 0
+
+    if args.command == "fetch":
+        from .dates import parse_service_date
+        from .notion import fetch_service
+        from .pipeline import new_run
+
+        service_date = parse_service_date(args.date, settings.timezone)
+        _, run_dir = new_run(settings, service_date)
+        svc = fetch_service(service_date, settings, run_dir)
+        svc.save(run_dir / "service.json")
+        print(run_dir / "service.json")
+        for issue in svc.issues:
+            print(" -", issue)
+        return 0
+
+    from .pipeline import run_pipeline
+
+    overrides = json.loads(args.arrangements.read_text(encoding="utf-8")) if args.arrangements else None
+    result = run_pipeline(
+        settings,
+        args.date,
+        service_json=args.service_json,
+        overrides=overrides,
+        use_ai=False if args.no_ai else None,
+        render=False if args.no_render else None,
+    )
+    print(result.summary)
+    print(f"run folder: {result.run_dir}")
+    if result.deck_path:
+        print(f"deck:       {result.deck_path}")
+    print(f"report:     {result.run_dir / 'report.md'}")
+    return 0 if result.status != "failed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

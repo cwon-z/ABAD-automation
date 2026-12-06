@@ -1,0 +1,8 @@
+# Runtime dependencies (pinned versions the deck builder was tested with)
+anthropic==2.17.0
+python-pptx==1.0.2
+pillow==13.0.0
+lxml==6.2.1
+fastapi==0.165.2
+uvicorn==0.55.0
+pydantic==2.14.4

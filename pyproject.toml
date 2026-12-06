@@ -1,0 +1,36 @@
+[project]
+name = "abad-deck-builder"
+version = "1.0.0"
+description = "Builds the weekly 자막2 (lyrics prompter + 광고) PowerPoint from the 아바드 Notion page"
+requires-python = ">=3.11"
+readme = "README.md"
+license = { file = "LICENSE" }
+dependencies = [
+    "anthropic>=2.17",
+    "python-pptx>=1.0.2",
+    "pillow>=11",
+    "lxml>=5",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+abad = "abad.__main__:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["abad*"]
+
+[tool.setuptools.package-data]
+abad = ["assets/fonts/*", "assets/images/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

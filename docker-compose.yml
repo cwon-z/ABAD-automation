@@ -1,0 +1,19 @@
+# docker compose up -d --build      (settings: copy .env.example to .env first)
+services:
+  abad:
+    build: .
+    image: abad-deck-builder:latest
+    env_file: .env
+    ports:
+      # Put "127.0.0.1:8000:8000" here instead when a reverse proxy (Caddy, nginx, a tunnel) sits in front.
+      - "8000:8000"
+    volumes:
+      - abad-data:/data
+      # Optional, read-only:
+      # - ./fonts:/fonts:ro     # GimpoGothic / Paperlogy font files for faithful previews (set ABAD_FONTS_DIR=/fonts)
+      # - ./assets:/assets:ro   # replacement theme.jpeg / closing.jpeg / ad_bg.png (set ABAD_ASSETS_DIR=/assets)
+    init: true            # reaps LibreOffice's helper processes
+    restart: unless-stopped
+
+volumes:
+  abad-data:

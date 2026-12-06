@@ -1,0 +1,251 @@
+# ABAD 자막2 deck builder
+
+Builds the weekly **자막2** PowerPoint from the public *아바드 주일 자료* Notion page: the 경배와 찬양
+prompter, the 광고 slides and the 기도찬양 prompter, in the style of the reference deck. It also writes a
+report of everything a person should check. It runs as a small HTTP service in Docker. Once a week
+something calls it, or it schedules itself.
+
+Only one step uses AI: reading the sheet music. Everything else is deterministic code.
+
+## What one run does
+
+1. **Reads Notion**, read-only through the page's public link, with no Notion token. It reads:
+   - the 큐시트;
+   - the week's 경배와찬양 and 기도찬양 cards: lyrics from code blocks or `.txt` files, sheet-music images, and 전달사항;
+   - the 광고 card: its text, QR codes and posters.
+2. **Reads each song's sheet music with Claude**. This is one request per song, sent in parallel. It returns:
+   - the key and tempo;
+   - the form;
+   - intro, interlude and outro lengths and who plays them;
+   - repeats the lyrics don't spell out;
+   - short notes for the operator.
+
+   The answer is checked against the lyrics: every stanza appears once and in order, and any extra
+   repeat is reported. Answers are cached on disk, so running the same week again costs nothing
+   unless the sheet, lyrics or 전달사항 changed.
+3. **Builds the deck** with python-pptx, matching the reference deck's slide order, fonts, sizes,
+   colours and positions:
+   - Lyric text is sized so no line is wider than 11.6 in.
+   - 광고 text is wrapped at natural points, never inside a date, time, phone number or amount.
+   - A long 광고 item is split over several slides before its text is shrunk.
+   - QR codes and full-screen posters are placed by their captions.
+   - A 광고 title too long for one line is shortened, first by rules and then, if needed, by Claude.
+4. **Checks the deck**: line widths, line counts, notes and QR size. It also renders preview contact
+   sheets with LibreOffice.
+5. **Writes the report** (`report.md` and `report.json`). It covers:
+   - each song with its key and form;
+   - repeats added from the sheet;
+   - shortened 광고 titles;
+   - missing lyrics, images or QR codes;
+   - songs the 큐시트 lists that don't match the card's song headings;
+   - the other `[자막2]` items in the 큐시트 (BGM, videos, and so on);
+   - warnings, QA results, and AI usage and cost.
+
+Without an API key, or with `ABAD_AI=0`, the deck is still built. An Interlude slide goes wherever
+the lyrics have a double blank line, and the report asks you to check those slides.
+
+## Set up with Docker
+
+```bash
+git clone https://github.com/cwon-z/ABAD-automation.git && cd ABAD-automation
+cp .env.example .env          # then fill in ABAD_HUB_URL, ABAD_API_TOKEN and ANTHROPIC_API_KEY
+docker compose up -d --build
+curl http://localhost:8000/healthz
+```
+
+- `ABAD_HUB_URL`: the link to the public 아바드 주일 자료 page.
+- `ABAD_API_TOKEN`: any long random string. Make one with
+  `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
+- `ANTHROPIC_API_KEY`: a Claude API key from the Claude Console (platform.claude.com).
+
+To trigger it from elsewhere, the server must be reachable over HTTPS. Use a reverse proxy (Caddy,
+nginx) or a tunnel (Cloudflare Tunnel, Tailscale Funnel). Set `ABAD_PUBLIC_BASE_URL` to that address
+so download links point to it.
+
+The image is about 1 GB, mostly LibreOffice for the previews.
+`docker build --build-arg WITH_PREVIEW=0 .` makes a smaller image without previews.
+
+## Run it every week
+
+### Remote trigger
+
+`POST /runs` starts a build for the coming Sunday:
+
+```bash
+curl -X POST https://abad.example.org/runs \
+  -H "Authorization: Bearer $ABAD_API_TOKEN" -H "Content-Type: application/json" -d '{}'
+```
+
+It answers `202` with a `run_id` straight away. A run takes about a minute without AI and a few
+minutes with it. Poll `GET /runs/{run_id}` until `status` is `ok`, `warnings` or `failed`. The answer
+then holds `deck_url` and `report_url`. These links carry a per-run download key, so you can share
+them without the API token.
+
+`scripts/trigger.sh` does all of this and saves the deck and report:
+
+```bash
+ABAD_URL=https://abad.example.org ABAD_API_TOKEN=… scripts/trigger.sh              # coming Sunday
+ABAD_URL=https://abad.example.org ABAD_API_TOKEN=… scripts/trigger.sh 2026-12-13   # a given Sunday
+```
+
+Call it from any scheduler:
+
+- **cron** on an always-on machine: `examples/crontab.txt`.
+- **GitHub Actions**, in a *private* repository: `examples/github-actions-weekly.yml`.
+- Any automation tool that can send an HTTP POST: n8n, Zapier, iOS Shortcuts.
+
+### Built-in schedule
+
+You can skip the external scheduler. Set `ABAD_WEEKLY_AT=SAT 21:00` (in `ABAD_TZ`, default
+Asia/Seoul) and the server starts the run itself every week. Remote triggers keep working.
+
+### Notification
+
+Set `ABAD_NOTIFY_URL` to a Slack, Discord, Teams or n8n incoming webhook. After every run it gets a
+summary with:
+
+- the download links;
+- missing items;
+- repeats added from the sheet;
+- shortened titles;
+- the other `[자막2]` items.
+
+## API
+
+Every endpoint except `/healthz` needs `Authorization: Bearer <ABAD_API_TOKEN>`. File downloads also
+accept `?key=<download key>` in place of the token.
+
+| Method and path | What it does |
+|---|---|
+| `POST /runs` | Start a run. Every body field is optional (see below). Answers `202`, or `409` while another run is going. |
+| `GET /runs` | Recent runs, newest first (`?limit=20`). |
+| `GET /runs/latest`, `GET /runs/{run_id}` | Status, summary, links, the full report and the run's file list. |
+| `GET /runs/{run_id}/deck` | The `.pptx`. |
+| `GET /runs/{run_id}/report.md` | The report. |
+| `GET /runs/{run_id}/files/{name}` | Other run files: `preview-1.png`, `service.json`, `arrangements.json`, `run.log`, … |
+| `GET /healthz` | Liveness check (no auth). |
+
+`POST /runs` body fields:
+
+| Field | Meaning |
+|---|---|
+| `date` | Service date, `YYYY-MM-DD`. Default: the coming Sunday. |
+| `wait` | `true` to answer only when the run is done. Some proxies time out first, so polling is safer. |
+| `ai` | `false` to skip sheet-music reading for this run. |
+| `render` | `false` to skip the previews. |
+| `arrangements` | Hand-written arrangements by song title. These songs skip the AI step. |
+
+## When a week needs fixing
+
+- **Fix it in Notion and run again.** Songs whose sheet, lyrics and 전달사항 didn't change come from
+  the cache, so they cost nothing.
+- **Give a song's arrangement by hand.** Pass it in `arrangements` (format:
+  `examples/arrangements.example.json`), or save the same JSON as `overrides/YYMMDD.json` in the
+  data volume.
+- **Rebuild without Notion**, from what a run saved:
+  `python -m abad run --service-json /data/runs/<run>/service.json`.
+- **Compare with an approved deck**: `python -m abad compare approved.pptx built.pptx`. This lists
+  the slides whose text, font sizes, notes or pictures differ.
+
+## Settings
+
+The full list is in `.env.example`.
+
+| Variable | Default | |
+|---|---|---|
+| `ABAD_HUB_URL` | – | Required. Link to the public 아바드 주일 자료 page. |
+| `ABAD_API_TOKEN` | – | Required for `serve`. Bearer token for the API. |
+| `ANTHROPIC_API_KEY` | – | Claude API key, for the sheet music. |
+| `ABAD_PUBLIC_BASE_URL` | – | Public address used in download links. |
+| `ABAD_NOTIFY_URL` | – | Webhook that receives a summary after each run. |
+| `ABAD_WEEKLY_AT` | – | Built-in schedule, e.g. `SAT 21:00`. |
+| `ABAD_TZ` | `Asia/Seoul` | Time zone for dates and the schedule. |
+| `ABAD_AI` | `1` | `0` lays out songs from the lyrics only. |
+| `ABAD_MODEL` | `claude-opus-5-5` | Model for the sheet music. |
+| `ABAD_EFFORT` | `high` | `low` … `max`. Lower is cheaper. |
+| `ABAD_AI_FALLBACKS` | `default` | Server-side fallback if the model declines a request. `off` disables it. |
+| `ABAD_RENDER` | `1` | LibreOffice previews. |
+| `ABAD_FONTS_DIR` | – | Folder of extra font files for the previews, e.g. GimpoGothic and Paperlogy. |
+| `ABAD_ASSETS_DIR` | – | Folder with replacement `theme.jpeg`, `closing.jpeg` or `ad_bg.png`. |
+| `ABAD_THEME_NAME`, `ABAD_CLOSING_NAME` | this year's | Names shown on the theme and closing slides. |
+| `ABAD_KEEP_RUNS` | `30` | Run folders to keep (`0` = all). |
+
+## Cost
+
+A typical week has four or five songs, so about four or five requests with one sheet image each. With
+Opus at `high` effort this should come to roughly $0.50–1 a week. That figure is an estimate: each
+report shows the actual tokens and estimated cost of its run. A re-run with unchanged songs is free.
+`ABAD_MODEL=claude-sonnet-5-5` costs about half.
+
+## Fonts
+
+The deck names Pretendard, GimpoGothic and Paperlogy 8 ExtraBold. They must be installed on the PC
+that presents it, as they are now.
+
+The image bundles Pretendard (SIL OFL), which is used to measure lyric lines and to draw the previews.
+GimpoGothic and Paperlogy are not redistributed here. 광고 line breaks are calculated from measured
+estimates, so the deck is right without those fonts; only the preview images use a substitute font.
+For exact previews, put the font files in a folder, mount it, and set `ABAD_FONTS_DIR`.
+
+## Accuracy
+
+The 2026-12-06 deck was rebuilt from the same Notion data with the arrangements fixed by hand, then
+compared with the approved deck:
+
+- All 121 slides are present.
+- 120 slides have the same text. The one difference is a 광고 line break.
+- 120 slides have font sizes within 0.5 pt. The one exception is a lyric slide, where the reference
+  deck itself was inconsistent.
+
+## Without Docker
+
+Python 3.11 or newer.
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+ABAD_HUB_URL=… .venv/bin/python -m abad run --date 2026-12-06      # one deck, then exit
+ABAD_HUB_URL=… ABAD_API_TOKEN=… .venv/bin/python -m abad serve     # the HTTP API
+```
+
+The same commands work in the container, for example
+`docker compose run --rm abad run --date 2026-12-06`.
+
+## Development
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest
+```
+
+The tests use invented lyrics and announcements, generated images, a stand-in for Notion and a fake
+Claude client. They need no network and no keys. `tests/test_golden.py` compares a rebuild with an
+approved deck kept outside this repository; set `ABAD_GOLDEN_DIR` to run it.
+
+Code layout:
+
+| Path | |
+|---|---|
+| `abad/notion/` | Read-only Notion client and the reader for the hub, cards and attachments. |
+| `abad/lyrics.py`, `abad/ads.py`, `abad/textfit.py` | Lyrics, 광고 layout, text measurement. |
+| `abad/ai.py`, `abad/arrangement.py` | The sheet-music request, and how its answer is checked (or replaced without AI). |
+| `abad/deck/` | Slide plan and `.pptx` writer. |
+| `abad/qa.py`, `abad/report.py` | Checks, previews, report. |
+| `abad/pipeline.py`, `abad/server.py`, `abad/__main__.py` | One run, the HTTP API and scheduler, the command line. |
+
+## Limits
+
+- Notion is read the way a browser reads a public page, through the endpoints the Notion website
+  itself uses. Notion's official API is not used, because it needs an integration token. Notion can
+  change those endpoints without notice; if it does, runs fail with a Notion error in the report
+  until `abad/notion/client.py` is updated.
+- Cards are found by their titles (`YYMMDD 경배와찬양`, `YYMMDD 기도찬양`, `YYYY-MM-DD 주일광고`).
+  A card titled differently is reported as missing.
+- The sheet-music reading is checked against the lyrics, but not against the sheet itself. The
+  report lists every repeat it added, so check those slides before the service.
+
+## Data handling
+
+- Nothing is ever written to Notion, and no Notion button is pressed.
+- Run folders (deck, report, the Notion data and files they used) live in the `/data` volume.
+- For each song, the sheet images, lyrics and 전달사항 are sent to the Claude API to be read. Nothing
+  else is.

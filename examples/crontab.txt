@@ -1,0 +1,4 @@
+# Example crontab line (crontab -e) on any always-on machine with curl: every Saturday at 21:00
+# local time, build the deck for the coming Sunday and save it with its report in ~/abad-decks
+# (create that folder first: mkdir -p ~/abad-decks).
+0 21 * * 6  ABAD_URL=https://abad.example.org ABAD_API_TOKEN=change-me ABAD_OUT=$HOME/abad-decks /path/to/ABAD-automation/scripts/trigger.sh >> $HOME/abad-decks/trigger.log 2>&1

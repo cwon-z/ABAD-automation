@@ -1,0 +1,73 @@
+from conftest import ARRANGEMENT_A, LYRICS_A
+
+from abad.arrangement import ArrItem, Arrangement, fallback_arrangement, validate_and_repair
+from abad.lyrics import parse_lyrics
+
+STANZAS = parse_lyrics(LYRICS_A).stanzas  # 5 stanzas; stanza 4 follows a double blank line
+
+
+def kinds(arr: Arrangement) -> list[str]:
+    return [f"{it.type}:{it.stanza}" if it.type == "lyrics" else it.type for it in arr.items]
+
+
+def test_ai_form_is_parsed_and_kept():
+    arr = validate_and_repair(Arrangement.from_dict(ARRANGEMENT_A), STANZAS)
+    assert arr.key == "G" and arr.intro_bars == 4 and arr.intro_players == "Full band"
+    assert kinds(arr) == ["lyrics:1", "lyrics:2", "lyrics:3", "interlude", "lyrics:4", "lyrics:5", "lyrics:3", "outro"]
+    assert arr.repairs == []
+    assert len(arr.added_repeats) == 1 and "3번째 단락" in arr.added_repeats[0]
+
+
+def test_skipped_and_missing_stanzas_are_put_back_in_order():
+    arr = Arrangement(items=[ArrItem("lyrics", 1), ArrItem("lyrics", 3), ArrItem("outro", bars=2)])
+    arr = validate_and_repair(arr, STANZAS)
+    assert kinds(arr) == ["lyrics:1", "lyrics:2", "lyrics:3", "lyrics:4", "lyrics:5", "outro"]
+    assert len(arr.repairs) == 2
+
+
+def test_reused_stanza_with_identical_text_maps_onto_the_written_repeat():
+    stanzas = parse_lyrics("가나다\n라마바\n\n후렴 노래\n함께 불러\n\n가나다\n라마바").stanzas
+    arr = Arrangement(items=[ArrItem("lyrics", 1), ArrItem("lyrics", 2), ArrItem("lyrics", 1)])
+    arr = validate_and_repair(arr, stanzas)
+    assert kinds(arr) == ["lyrics:1", "lyrics:2", "lyrics:3"]
+    assert arr.added_repeats == []
+
+
+def test_cue_slides_are_tidied():
+    arr = Arrangement(items=[
+        ArrItem("interlude", bars=4, players="Full band"),  # before the first lyric: becomes the intro
+        ArrItem("lyrics", 1), ArrItem("lyrics", 2),
+        ArrItem("outro", bars=2),  # mid-song outro: becomes an interlude
+        ArrItem("interlude", bars=8),  # merged with the previous one
+        ArrItem("lyrics", 3), ArrItem("lyrics", 4), ArrItem("lyrics", 5),
+        ArrItem("interlude", bars=4),  # after the last lyric: becomes the outro
+        ArrItem("bridge"),  # unknown type: dropped
+    ])
+    arr = validate_and_repair(arr, STANZAS)
+    assert arr.intro_bars == 4 and arr.intro_players == "Full band"
+    assert kinds(arr) == ["lyrics:1", "lyrics:2", "interlude", "lyrics:3", "lyrics:4", "lyrics:5", "outro"]
+    assert arr.items[2].bars == 2
+
+
+def test_out_of_range_stanza_is_dropped():
+    arr = validate_and_repair(Arrangement(items=[ArrItem("lyrics", 9)]), STANZAS)
+    assert kinds(arr) == ["lyrics:1", "lyrics:2", "lyrics:3", "lyrics:4", "lyrics:5"]
+    assert any("9번째" in r for r in arr.repairs)
+
+
+def test_fallback_puts_an_interlude_at_double_blank_lines():
+    arr = validate_and_repair(fallback_arrangement(STANZAS, "테스트"), STANZAS)
+    assert kinds(arr) == ["lyrics:1", "lyrics:2", "lyrics:3", "interlude", "lyrics:4", "lyrics:5"]
+    assert arr.source == "fallback" and arr.warnings == ["테스트"]
+
+
+def test_round_trip_through_dict():
+    arr = validate_and_repair(Arrangement.from_dict(ARRANGEMENT_A), STANZAS)
+    again = Arrangement.from_dict(arr.to_dict())
+    assert again.to_dict() == arr.to_dict()
+
+
+def test_junk_values_are_tolerated():
+    arr = Arrangement.from_dict({"intro": {"bars": "4.0"}, "items": [{"type": "LYRICS", "stanza": "2"}, "x", None]})
+    assert arr.intro_bars == 4
+    assert kinds(arr) == ["lyrics:2"]

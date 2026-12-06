@@ -1,0 +1,19 @@
+{
+  "새벽을 여는 노래": {
+    "key": "G",
+    "tempo": "72",
+    "form": "Intro V1 V2 C | Interlude | V2 C C Outro",
+    "intro": {"bars": 4, "players": "Full band"},
+    "title_note": "G · ♩=72.",
+    "items": [
+      {"type": "lyrics", "stanza": 1},
+      {"type": "lyrics", "stanza": 2},
+      {"type": "lyrics", "stanza": 3},
+      {"type": "interlude", "bars": 8, "players": "건반", "note": "전달사항 우선: 건반만."},
+      {"type": "lyrics", "stanza": 4},
+      {"type": "lyrics", "stanza": 5},
+      {"type": "lyrics", "stanza": 3, "note": "D.S. 표시에 따라 후렴 한 번 더."},
+      {"type": "outro", "bars": 4}
+    ]
+  }
+}

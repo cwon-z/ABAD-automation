@@ -1,0 +1,36 @@
+# Example: trigger the weekly build from GitHub Actions.
+#
+# Use a PRIVATE repository: in a public one, anyone can see the Actions logs and download the
+# artifacts, which hold the deck. Copy this file to .github/workflows/ there, and scripts/trigger.sh
+# to scripts/. Then add two repository secrets: ABAD_URL (e.g. https://abad.example.org) and
+# ABAD_API_TOKEN.
+name: Weekly 자막2 deck
+
+on:
+  schedule:
+    - cron: "17 12 * * 6"   # Saturdays 12:17 UTC = 21:17 in Korea
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Service date (YYYY-MM-DD); empty = the coming Sunday"
+        required: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the deck on the server and wait for it
+        env:
+          ABAD_URL: ${{ secrets.ABAD_URL }}
+          ABAD_API_TOKEN: ${{ secrets.ABAD_API_TOKEN }}
+          SERVICE_DATE: ${{ inputs.date }}
+          ABAD_OUT: out
+        run: scripts/trigger.sh "$SERVICE_DATE"
+      - name: Keep the deck and report for 14 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: deck
+          path: out/
+          retention-days: 14
