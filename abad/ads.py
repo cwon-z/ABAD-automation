@@ -775,8 +775,18 @@ def _keywords(caption: str) -> list[str]:
 def _name_words(name: str) -> str:
     """The Korean words of a file name, which can say what and whose a picture is when it has no caption:
     "수련회_QR.png" → "수련회 QR". Not "IMG_2026.png" or "KakaoTalk_20261201.jpg"."""
-    stem = Path(name).stem
+    stem = _MADE_WORDS.sub(" ", Path(name).stem)
     return " ".join(re.findall(r"[가-힣]+(?:\s*(?:QR|qr|Qr)(?:code|코드)?)?|(?<![A-Za-z])(?:QR|qr)(?![A-Za-z])", stem))
+
+
+# How or when a file was made, not what it shows: "화면 캡처 2026-12-01 151522", "스크린샷 2026-12-01 오후 3.15.22".
+_MADE_WORDS = re.compile(r"화면\s*캡[처쳐]|캡[처쳐]|스크린\s*샷|오전|오후|다운로드|제목\s*없음|무제")
+
+
+def _starts_a_word(key: str, title: str) -> bool:
+    """Whether key begins a word of the title, spaces between its letters allowed: "수련회" and "겨울수련회"
+    in '겨울 수련회', not "가족" in '새가족 환영'."""
+    return bool(re.search(r"(?:^|(?<=\s))" + r"\s*".join(map(re.escape, key)), title))
 
 
 def _match(pic: _Pic, title: str) -> tuple[int, float]:
@@ -804,15 +814,19 @@ def _caption_kind(caption: str, titles: tuple[str, ...] = ()) -> str | None:
 
 
 def image_kind(im: Attachment, base_dir: Path | None = None, titles: tuple[str, ...] = ()) -> str:
-    """"qr", "picture" or "square": by the caption's words (else the file name's), else by the pixels (a QR
-    code's finder patterns, a poster's colour), else by the shape (a wide or tall picture is a poster; a
-    square could be either). titles: the card's item titles, whose words in a caption don't count."""
-    said = _caption_kind(im.caption, titles) or (None if im.caption.strip() else _caption_kind(_name_words(im.name)))
+    """"qr", "picture" or "square": by the caption's words; else by a QR code's finder patterns in the pixels
+    (a file named "캡처.PNG" or "가족사진 공모전.png" can be a QR code); else, without a caption, by the file
+    name's words; else by the pixels (a poster's colour) or the shape (a wide or tall picture is a poster; a
+    square could be either). titles: the card's item titles, whose words say whose it is, not what."""
+    said = _caption_kind(im.caption, titles)
     if said:
         return said
     seen = _pixels(im, base_dir)
-    if seen == "qr":
+    if seen == "qr":  # finder patterns beat a file name ("캡처.PNG", "가족사진 공모전.png")
         return "qr"
+    named = None if im.caption.strip() else _caption_kind(_name_words(im.name), titles)
+    if named:
+        return named
     if not im.is_square:
         return "picture"
     return seen or "square"
@@ -873,21 +887,28 @@ def _most_wanting(groups: list[list[AdItem]]) -> tuple[int, list[list[AdItem]]]:
 def _qr_target(group: list[AdItem]) -> AdItem:
     """The part of a split item that gets the QR code: the one whose text points at it ("아래 QR코드로"), else
     the one with the note asking for it, else one that names it, else one that mentions 링크 or 신청."""
-    for wants in (lambda it: _says(QR_REF, it), lambda it: it.qr_request, _says_qr, _says_signup):
+    for wants in (lambda it: _says(QR_REF, it) and it.qr_request, lambda it: _says(QR_REF, it),
+                  lambda it: it.qr_request, _says_qr, _says_signup):
         found = next((it for it in group if wants(it)), None)
         if found is not None:
             return found
     return group[0]
 
 
-def _match_pairs(cands: list[tuple[tuple, _Pic, int]]) -> tuple[list[tuple[_Pic, int]], list[tuple[_Pic, list[int]]]]:
+_Pairs = tuple[list[tuple[_Pic, int]], list[tuple[_Pic, list[int]]], set[int]]
+
+
+def _match_pairs(cands: list[tuple[tuple, _Pic, int]]) -> _Pairs:
     """Pictures matched to targets, best match first, each picture and target used once. A picture whose
-    best match is shared by two free targets is a tie: it is left out unless later matches leave one free."""
+    best match is shared by two free targets is a tie: it is left out unless later matches leave one free.
+    Also the pictures (by id) that went to one of two targets their caption names by the same letters, only
+    because it covers more of that title ("수련회" for '겨울 수련회' over '청년부 수련회 신청'): a guess."""
     cands = sorted(cands, key=lambda c: c[0], reverse=True)  # stable: earlier pictures and targets first
     done: set[int] = set()
     used: set[int] = set()
     pairs: list[tuple[_Pic, int]] = []
     ties: list[tuple[_Pic, list[int]]] = []
+    guessed: set[int] = set()
     for key, pic, target in cands:
         if id(pic) in done or target in used:
             continue
@@ -898,6 +919,8 @@ def _match_pairs(cands: list[tuple[tuple, _Pic, int]]) -> tuple[list[tuple[_Pic,
             continue
         pairs.append((pic, target))
         used.add(target)
+        if key[1] < 1 and any(p is pic and k[0] == key[0] and t not in used for k, p, t in cands):
+            guessed.add(id(pic))
     still = []
     for pic, targets in ties:
         free = [t for t in targets if t not in used]
@@ -906,7 +929,7 @@ def _match_pairs(cands: list[tuple[tuple, _Pic, int]]) -> tuple[list[tuple[_Pic,
             used.add(free[0])
         else:
             still.append((pic, free or targets))
-    return pairs, still
+    return pairs, still, guessed
 
 
 def assign_images(
@@ -915,7 +938,7 @@ def assign_images(
     """Which QR code goes on which text slide, and which picture fills which "이미지 띄워주세요" item.
 
     Each picture is a QR code, a picture (poster, photo), or an undecided square (see image_kind). Its
-    caption names the item it belongs to; without a caption, its file name may.
+    caption names the item it belongs to; without a caption, the words of its file name that are in a title.
     1. Pictures and squares whose caption names an image item go to it, best match first; a square whose
        caption names a text item better is that item's QR code instead.
     2. Pictures whose caption names no item go, in order, to the image items still without one.
@@ -924,15 +947,23 @@ def assign_images(
     4. A QR code without a caption goes to the one item that wants one most (see _QR_WANTS); a square goes
        there too unless only sign-up words want it and an image item still lacks a picture.
     5. A square nobody took is the picture of an image item still without one.
-    An item whose note says not to show its QR code ("QR은 안 띄워도 돼요") gets none. A tie is reported,
-    not guessed, and so is every picture left over and every item left without.
+    An item whose note says not to show its QR code ("QR은 안 띄워도 돼요") gets none, in any of its parts,
+    and a QR code that names it best is not moved to another item. A tie is reported, not guessed, and so
+    is a caption that only names one item better because it covers more of its title, every picture left
+    over and every item left without.
     """
     issues: list[str] = []
     titles = tuple(it.title for it in items)
     names = [im.name for im in images]
+
+    def keys_of(im: Attachment) -> list[str]:
+        # A file name's words are a caption only where they begin a word of a title: not "스크린샷",
+        # "구글폼", nor "가족" ("가족사진.png") for '새가족 환영'.
+        return _keywords(im.caption) or [k for k in _keywords(_name_words(im.name))
+                                         if any(_starts_a_word(k, t) for t in titles)]
+
     left = [
-        _Pic(im, image_kind(im, base_dir, titles), _keywords(im.caption) or _keywords(_name_words(im.name)),
-             n, names.count(im.name) > 1)
+        _Pic(im, image_kind(im, base_dir, titles), keys_of(im), n, names.count(im.name) > 1)
         for n, im in enumerate(images, 1)
         if im.status == "downloaded"
     ]
@@ -940,7 +971,8 @@ def assign_images(
     qr_by_item: dict[int, Attachment] = {}
     img_by_item: dict[int, Attachment] = {}
     image_items = [it for it in items if it.image_request]
-    text_groups = _title_groups([it for it in items if not it.image_request and not it.no_qr])
+    no_qr = {it.title for it in items if it.no_qr}  # "QR은 안 띄워도 돼요" in any part covers the whole item
+    text_groups = _title_groups([it for it in items if not it.image_request and it.title not in no_qr])
     by_index = {it.index: it for it in items}
     undecided: dict[int, tuple[_Pic, list[str], str]] = {}  # id(picture) -> the titles it could be for, and as what
     tied_items: set[int] = set()
@@ -952,7 +984,8 @@ def assign_images(
     def names_any(pic: _Pic) -> bool:
         return any(_match(pic, it.title)[0] > 0 for it in items)
 
-    # 1. pictures for image items, by caption
+    # 1. pictures for image items, by caption (the parts of a split image item take theirs in card order)
+    part = {it.index: [i.title for i in image_items[:k]].count(it.title) for k, it in enumerate(image_items)}
     cands = []
     for pic in left:
         if pic.kind == "qr" or not pic.keys:
@@ -960,9 +993,9 @@ def assign_images(
         for_text = max((_match(pic, g[0].title) for g in text_groups), default=(0, 0.0))
         for it in image_items:
             m = _match(pic, it.title)
-            if m[0] > 0 and not (pic.kind == "square" and for_text > m):
-                cands.append(((*m, pic.kind == "picture", not pic.att.is_square), pic, it.index))
-    pairs, ties = _match_pairs(cands)
+            if m[0] > 0 and not (pic.kind == "square" and for_text[0] > m[0]):
+                cands.append(((*m, pic.kind == "picture", not pic.att.is_square, -part[it.index]), pic, it.index))
+    pairs, ties, _ = _match_pairs(cands)  # the parts of a split item have the same letters: not guesses
     for pic, index in pairs:
         img_by_item[index] = take(pic)
     for pic, indexes in ties:
@@ -972,14 +1005,15 @@ def assign_images(
     # 2. pictures whose caption names no item, for image items still without one
     lacking = [it for it in image_items if it.index not in img_by_item and it.index not in tied_items]
     loose = [p for p in left if p.kind == "picture" and id(p) not in undecided and not names_any(p)]
-    sure = len(lacking) == 1 and len(loose) == 1
+    sure = len(lacking) == 1 and len(loose) == 1 and not loose[0].keys
     for it, pic in zip(lacking, loose):
         img_by_item[it.index] = take(pic)
         if not sure:
             issues.append(f"{pic.label()} 를 '{it.title}' 의 화면 이미지로 넣었습니다. 맞는지 확인해 주세요.")
 
     # 3. QR codes by caption, for text slides (an image item without its picture is shown as text)
-    groups = _title_groups([it for it in items if it.index not in img_by_item and not it.no_qr])
+    groups = _title_groups([it for it in items if it.index not in img_by_item and it.title not in no_qr])
+    no_qr_groups = _title_groups([it for it in items if it.title in no_qr])
 
     def free(group: list[AdItem]) -> bool:
         return not any(it.index in qr_by_item for it in group)
@@ -987,20 +1021,29 @@ def assign_images(
     cands = []
     for pic in left:
         if pic.kind in ("qr", "square") and pic.keys and id(pic) not in undecided:
+            sink = max((_match(pic, g[0].title) for g in no_qr_groups), default=(0, 0.0))
+            shown_best = max((_match(pic, by_index[i].title) for i in img_by_item), default=(0, 0.0))
             for n, group in enumerate(groups):
                 m = _match(pic, group[0].title)
-                if m[0] > 0:
+                wants = any(w(it) for w in _QR_WANTS for it in group)
+                if m[0] > 0 and not (sink[0] > 0 and sink >= m) and (wants or shown_best < m):
                     cands.append(((*m, pic.kind == "qr"), pic, n))
-    pairs, ties = _match_pairs(cands)
+    pairs, ties, guessed = _match_pairs(cands)
     for pic, n in pairs:
-        qr_by_item[_qr_target(groups[n]).index] = take(pic)
+        target = _qr_target(groups[n])
+        qr_by_item[target.index] = take(pic)
+        if id(pic) in guessed:
+            issues.append(f"{pic.label('QR 이미지')} 를 '{target.title}' 에 넣었습니다. 맞는지 확인해 주세요.")
     for pic, ns in ties:
         undecided[id(pic)] = (pic, [groups[n][0].title for n in ns], "QR 이미지")
 
     # 4. QR codes without a caption to go by: the item that wants one most
     unnamed = [p for p in left if p.kind in ("qr", "square") and not p.keys and id(p) not in undecided]
+    asked = [it for it in image_items if it.index in img_by_item and it.qr_request]
     for pic in unnamed:
         tier, wanting = _most_wanting([g for g in groups if free(g)])
+        if asked and tier > 0:
+            continue  # credited to that item below
         if pic.kind == "square" and (not wanting or (
                 tier == len(_QR_WANTS) - 1
                 and any(it.index not in img_by_item and it.index not in tied_items for it in image_items))):
@@ -1008,7 +1051,7 @@ def assign_images(
         if len(wanting) == 1:
             target = _qr_target(wanting[0])
             qr_by_item[target.index] = take(pic)
-            if pic.kind != "qr" or tier > 0 or len(unnamed) > 1:
+            if pic.kind != "qr" or tier > 0 or len(unnamed) > 1 or _keywords(_name_words(pic.att.name)):
                 issues.append(f"{pic.label('QR 이미지')} 를 '{target.title}' 에 넣었습니다. 맞는지 확인해 주세요.")
         elif wanting:
             undecided[id(pic)] = (pic, [g[0].title for g in wanting], "QR 이미지")
@@ -1042,7 +1085,7 @@ def assign_images(
         best_shown = max(shown, key=lambda it: _match(pic, it.title), default=None)
         shown_match = _match(pic, best_shown.title) if best_shown else (0, 0.0)
         asking = [it for it in shown if it.qr_request]
-        if group_match[0] > 0 and group_match >= shown_match and all(it.no_qr for it in best_group):
+        if group_match[0] > 0 and group_match >= shown_match and best_group[0].title in no_qr:
             issues.append(f"{pic.label('QR 이미지')} 는 '{best_group[0].title}' 의 것으로 보이지만, QR 코드는 띄우지 "
                           "않아도 된다는 메모가 있어 넣지 않았습니다.")
         elif group_match[0] > 0 and group_match >= shown_match and not free(best_group):
@@ -1069,7 +1112,7 @@ def assign_images(
             issues.append(f"광고 '{it.title}': 띄울 이미지가 카드에 없습니다.")
     undecided_titles = {t for _, could_be, _ in undecided.values() for t in could_be}
     for group in all_groups:
-        if not free(group) or group[0].title in undecided_titles or any(it.no_qr for it in group):
+        if not free(group) or group[0].title in undecided_titles or group[0].title in no_qr:
             continue
         title = group[0].title
         if any(it.qr_request for it in group):

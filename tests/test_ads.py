@@ -843,3 +843,128 @@ def test_a_note_about_how_the_file_was_sent_to_the_team_goes_with_the_note():
     res = build_ads(code, [_img("qr.png", 600, 600, "수련회 신청")])
     assert _layout(res) == [("TXT", "겨울 수련회", "qr.png")]
     assert res.slides[0].paragraphs == [["1월 10일까지 신청해 주세요."]]
+
+
+# -- the fourth review: which picture goes where ------------------------------------------------------------------
+CAMP = ("● 겨울 수련회\n1월 15일(금)부터 2박 3일간 수양관에서 열립니다.\n아래 QR코드로 12월 27일까지 신청해 주세요.\n"
+        "● 새가족 환영\n이번 주 새로 오신 분들을 환영합니다.")
+
+
+@pytest.mark.parametrize("name", ["캡처.PNG", "화면 캡처 2026-12-01 151522.png", "스크린샷 2026-12-01 오후 3.15.22.png",
+                                  "다운로드.png", "제목 없음.png"])
+def test_a_qr_code_in_a_screenshot_or_download_is_still_a_qr_code(tmp_path, name):
+    from conftest import make_attachment, qr_image
+
+    res = build_ads(CAMP, [make_attachment(tmp_path, name, qr_image(600, seed=31))], base_dir=tmp_path)
+    assert _layout(res) == [("TXT", "겨울 수련회", name), ("TXT", "새가족 환영", None)]
+    assert res.issues == []
+
+
+def test_file_name_words_name_an_item_only_where_they_begin_a_word_of_its_title(tmp_path):
+    from conftest import make_attachment, qr_image
+
+    # "가족사진" is in no title, and "가족" is inside "새가족": the QR goes to the item that points at one
+    att = make_attachment(tmp_path, "가족사진 공모전.png", qr_image(600, seed=31))
+    res = build_ads(CAMP, [att], base_dir=tmp_path)
+    assert _layout(res) == [("TXT", "겨울 수련회", "가족사진 공모전.png"), ("TXT", "새가족 환영", None)]
+    assert res.issues == ["캡션 없는 QR 이미지 '가족사진 공모전.png' 를 '겨울 수련회' 에 넣었습니다. 맞는지 확인해 주세요."]
+
+
+@pytest.mark.parametrize("name", ["구글폼.png", "신청서 QR.png", "다운로드.png", "온라인헌금_QR.png"])
+def test_a_file_name_naming_no_item_leaves_the_qr_to_the_item_that_wants_one(name):
+    res = build_ads(CAMP, [_img(name, 600, 600)])
+    assert _layout(res) == [("TXT", "겨울 수련회", name), ("TXT", "새가족 환영", None)]
+    assert res.issues == [f"캡션 없는 QR 이미지 '{name}' 를 '겨울 수련회' 에 넣었습니다. 맞는지 확인해 주세요."]
+
+
+def test_the_time_in_a_screenshot_name_does_not_name_an_afternoon_service(tmp_path):
+    from conftest import make_attachment, qr_image
+
+    code = "● 주일 오후 찬양예배\n이번 주부터 오후 2시에 드립니다.\n● 겨울 수련회\n아래 QR코드로 12월 27일까지 신청해 주세요."
+    name = "스크린샷 2026-12-01 오후 3.15.22.png"
+    res = build_ads(code, [make_attachment(tmp_path, name, qr_image(600, seed=32))], base_dir=tmp_path)
+    assert _layout(res) == [("TXT", "주일 오후 찬양예배", None), ("TXT", "겨울 수련회", name)]
+    assert res.issues == []
+
+
+def test_a_qr_code_its_item_said_not_to_show_is_not_moved_to_another_item():
+    code = ("● 겨울 수련회\n1월 15일(금)부터 2박 3일간 수양관에서 열립니다. 12월 27일까지 신청해 주세요.\n(QR은 안 띄워도 돼요)\n"
+            "● 겨울 수련회 차량 신청\n차량 이용을 원하시는 분은 1월 5일까지 청년부실에서 신청해 주세요.")
+    res = build_ads(code, [_img("qr.png", 600, 600, "겨울 수련회 QR")])
+    assert _layout(res) == [("TXT", "겨울 수련회", None), ("TXT", "겨울 수련회 차량 신청", None)]
+    assert res.issues == ["QR 이미지 'qr.png' (캡션: '겨울 수련회 QR') 는 '겨울 수련회' 의 것으로 보이지만, QR 코드는 "
+                          "띄우지 않아도 된다는 메모가 있어 넣지 않았습니다."]
+    # nor to another part of the same item
+    split = ("● 겨울 수련회\n- 일시: 1월 15일(금)~17일(주일)\n- 장소: 양평 수양관\n- 회비: 8만 원\n"
+             "● 겨울 수련회\n12월 27일까지 청년부실에서 신청해 주세요.\n(QR은 안 띄워도 돼요)")
+    res = build_ads(split, [_img("qr.png", 600, 600, "수련회 신청 QR")])
+    assert _layout(res) == [("TXT", "겨울 수련회", None), ("TXT", "겨울 수련회", None)]
+    assert len(res.issues) == 1 and "띄우지 않아도 된다는 메모" in res.issues[0]
+
+
+def test_the_parts_of_a_split_image_item_take_their_pictures_in_order():
+    code = "● 성탄 발표회\n(이미지 띄워 주세요)\n● 성탄 발표회\n(이미지 띄워 주세요)"
+    res = build_ads(code, [_img("p1.png", 1080, 1350, "성탄 발표회 1"), _img("p2.png", 1080, 1350, "성탄 발표회 2")])
+    assert _layout(res) == [("IMG", "성탄 발표회", "p1.png"), ("IMG", "성탄 발표회", "p2.png")]
+    assert res.issues == []
+    res = build_ads(code, [_img("p1.png", 1080, 1350, "성탄 발표회 포스터")])
+    assert _layout(res) == [("IMG", "성탄 발표회", "p1.png"), ("TXT", "성탄 발표회", None)]
+    assert "광고 '성탄 발표회': 띄울 이미지가 카드에 없습니다." in res.issues
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_square_poster_goes_to_the_image_item_its_caption_names_more_of(order):
+    code = "● 청년부 겨울 수련회\n첨부한 포스터 띄워 주세요\n● 겨울 수련회 신청\n아래 QR코드로 12월 27일까지 신청해 주세요."
+    images = [_img("poster.png", 1080, 1080, "겨울 수련회"), _img("qr.png", 600, 600, "수련회 신청 QR")][::order]
+    res = build_ads(code, images)
+    assert _layout(res) == [("IMG", "청년부 겨울 수련회", "poster.png"), ("TXT", "겨울 수련회 신청", "qr.png")]
+    assert res.issues == []
+
+
+def test_a_caption_naming_two_items_equally_is_placed_with_a_warning():
+    code = ("● 성탄 축제 봉사자 모집\n성탄 축제를 함께 섬길 봉사자를 모집합니다. 아래 QR코드로 신청해 주세요.\n"
+            "● 주차 봉사자 모집\n주일 주차 안내를 도와주실 봉사자를 모집합니다. 아래 QR코드로 신청해 주세요.")
+    res = build_ads(code, [_img("qr.png", 600, 600, "봉사자 모집 QR")])
+    assert _layout(res) == [("TXT", "성탄 축제 봉사자 모집", None), ("TXT", "주차 봉사자 모집", "qr.png")]
+    assert res.issues[0] == "QR 이미지 'qr.png' (캡션: '봉사자 모집 QR') 를 '주차 봉사자 모집' 에 넣었습니다. 맞는지 확인해 주세요."
+    # a caption that is the whole title is no guess
+    res = build_ads(code, [_img("qr.png", 600, 600, "주차 봉사자 모집 QR")])
+    assert not any("맞는지" in i for i in res.issues)
+
+
+def test_a_qr_code_an_image_item_asked_for_is_not_given_to_an_item_that_does_not_want_one():
+    uncaptioned = ("● 성탄 축제\n첨부한 포스터와 QR코드를 화면에 띄워 주세요\n"
+                   "● 겨울 수련회\n1월 15일(금)부터 2박 3일간 열립니다. 신청은 청년부실에서 받습니다.")
+    res = build_ads(uncaptioned, [_img("poster.png", 1080, 1350), _img("qr.png", 600, 600)])
+    assert _layout(res) == [("IMG", "성탄 축제", "poster.png"), ("TXT", "겨울 수련회", None)]
+    assert res.issues == ["QR 이미지 'qr.png' 는 이미지로 띄우는 '성탄 축제' 항목의 것으로 보여 넣지 않았습니다. "
+                          "필요하면 직접 넣어 주세요."]
+    captioned = ("● 겨울 수련회\n(포스터와 QR코드 띄워 주세요)\n"
+                 "● 겨울 수련회 차량 안내\n버스는 1월 15일(금) 오전 9시에 교회 앞에서 출발합니다.")
+    res = build_ads(captioned, [_img("poster.png", 1080, 1350, "겨울 수련회 포스터"),
+                                _img("qr.png", 600, 600, "겨울 수련회 신청 QR")])
+    assert _layout(res) == [("IMG", "겨울 수련회", "poster.png"), ("TXT", "겨울 수련회 차량 안내", None)]
+    assert res.issues == ["QR 이미지 'qr.png' 는 이미지로 띄우는 '겨울 수련회' 항목의 것으로 보여 넣지 않았습니다. "
+                          "필요하면 직접 넣어 주세요."]
+
+
+@pytest.mark.parametrize("caption", ["수련회 신청", ""])
+def test_the_qr_goes_to_the_part_whose_note_asks_for_it_over_one_that_mentions_another_qr(caption):
+    code = ("● 겨울 수련회\n- 일시: 1월 15일(금)~17일(주일)\n- 회비: 8만 원 (현장에서 카카오페이 QR로 결제 가능)\n"
+            "● 겨울 수련회\n신청은 12월 27일까지 아래 링크로 해 주세요. (QR코드 화면에 띄워 주세요)")
+    res = build_ads(code, [_img("qr.png", 600, 600, caption)])
+    assert _layout(res) == [("TXT", "겨울 수련회", None), ("TXT", "겨울 수련회", "qr.png")]
+    assert res.issues == []
+
+
+def test_a_picture_captioned_as_something_else_is_shown_with_a_warning():
+    code = ("● 겨울 수련회\n1월 15일(금)부터 열립니다.\n장소 약도는 아래 이미지를 참고해 주세요.\n"
+            "● 성탄 발표회\n12월 24일(목) 저녁 7시\n첨부한 포스터 띄워 주세요")
+    res = build_ads(code, [_img("map.png", 1920, 1080, "수양관 오시는 길 약도")])
+    assert _layout(res) == [("TXT", "겨울 수련회", None), ("IMG", "성탄 발표회", "map.png")]
+    assert res.issues == ["이미지 'map.png' (캡션: '수양관 오시는 길 약도') 를 '성탄 발표회' 의 화면 이미지로 넣었습니다. "
+                          "맞는지 확인해 주세요."]
+    # without a caption, the one picture for the one image item is no guess
+    res = build_ads(code, [_img("poster.png", 1080, 1350)])
+    assert _layout(res) == [("TXT", "겨울 수련회", None), ("IMG", "성탄 발표회", "poster.png")]
+    assert res.issues == []
