@@ -659,10 +659,216 @@ def test_a_tilde_after_a_sentence_end_is_its_tone_not_a_range(tilde):
                                 "함께 장식할 분들은 청년부실로 오세요.")
     assert [" ".join(p) for p in res.slides[0].paragraphs][-2:] == [f"- 간식도 넉넉히 준비해 둘게요{tilde}",
                                                                     "함께 장식할 분들은 청년부실로 오세요."]
-    # A tilde with a time or a number after it is still a range.
+    # A tilde after a time, a number or any word that does not end a sentence is still a range.
     text = f"성경학교 등록 데스크는 오전 10시{tilde} 오후 4시 사이에 교육관 1층 로비에서 운영됩니다"
     for size in BODY_SIZES:
         assert not any(line.endswith(tilde) for line in wrap_text(text, ad_body_capacity_em(size, False)))
+
+
+@pytest.mark.parametrize("tail", ["관심 있는 분들은 아래 QR코드로 신청해 주세요", "참석하실 분들은 아래 QR코드로 미리 신청해 주세요"])
+def test_a_slide_ends_after_a_place_not_inside_its_name(tail):
+    body = ("이번 주 수요일 저녁에는 교육관 3층 세미나실에서 성탄 음악회를 위한 마지막 리허설이 있으니 순서를 맡은 분들은 "
+            "늦지 않게 와 주시고 올해 성탄절 오후에는 가평 들꽃하우스 본관에서 3개 교구 청년들과 새가족들이 함께 모여 "
+            "성탄의 기쁨을 함께 나누는 작은 음악회가 올해도 어김없이 준비되어 있으니 " + tail)
+    res, texts = _cut("성탄 음악회", body, [_img("qr.png", 600, 600, "음악회 신청")])
+    # Not "…가평 들꽃하우스" | "본관에서…", nor one more slide cut at "성탄의 | 기쁨을".
+    assert len(res.slides) == 2 and texts[0].endswith("가평 들꽃하우스 본관에서"), texts
+
+
+@pytest.mark.parametrize("end", ["~", "～", " ~", "~^^", " ^^", " ♡", " !!"])
+def test_no_line_holds_only_marks(end):
+    for text in ("- 일시: 12월 20일(주일) 청년부실에서 오전 10시", "- 일시: 2026년 12월 20일(주일) 오후 2시",
+                 "이번 주 금요일 청년부 모임에 맛있는 간식이 준비되어 있으니 많이 와 주세요",
+                 "새가족 환영회에 오신 모든 분들 정말 감사합니다"):
+        for size in BODY_SIZES:
+            for qr in (False, True):
+                lines = wrap_text(text + end, ad_body_capacity_em(size, qr))
+                assert all(any(ch.isalnum() for ch in line) for line in lines), (size, qr, lines)
+    # An open-ended start time ("오전 10시~", from 10 on) keeps its tilde; the line breaks after the place.
+    res, _ = _cut("성탄 찬양 연습", "- 일시: 12월 20일(주일) 청년부실에서 오전 10시~\n- 대상: 성탄 찬양에 함께할 청년 누구나\n"
+                               "- 준비물: 개인 악보와 필기도구")
+    assert res.slides[0].paragraphs[0] == ["- 일시: 12월 20일(주일) 청년부실에서", "오전 10시~"]
+
+
+@pytest.mark.parametrize("tone", ["~^^", "~♡", " ~", "~~", "~!", "～"])
+def test_a_tone_tilde_stays_with_its_words_whatever_marks_it(tone):
+    for text in (f"이번 주 금요일 청년부 모임에 맛있는 간식이 준비되어 있으니 많이 와 주세요{tone} 새가족 여러분도 환영합니다",
+                 f"성탄 축제 준비로 다들 수고 많으셨어요 이번 주일 축제도 많이 참여해 주세용{tone} 자세한 내용은 단톡방을 확인해 주세요",
+                 f"새가족 환영회에 오신 모든 분들 정말 감사합니당{tone} 다음 주에도 꼭 함께해요",
+                 f"올해도 한 해 동안 청년부를 위해 섬겨 주신 모든 분들 수고 많았어 축하해{tone} 다음 주에도 꼭 함께해요",
+                 # With a time after it, still its tone: no range starts with "…주세요" or "…예요".
+                 f"성탄 축제 준비로 다들 수고 많으셨어요 이번 주일 축제도 많이 기대해 주세요{tone} 오후 2시에 본당에서 시작합니다",
+                 f"새가족 등록은 오후 2시까지예요{tone} 3시부터는 환영회가 바로 시작되니 늦지 않게 와 주세요"):
+        for size in BODY_SIZES:
+            for qr in (False, True):
+                lines = wrap_text(text, ad_body_capacity_em(size, qr))
+                assert " ".join(lines) == text and not any(line[0] in "~～^♡!" for line in lines), (size, qr, lines)
+
+
+@pytest.mark.parametrize("text", ["성경학교 등록 데스크는 오전 10시 ~ 오후 4시 사이에 교육관 1층 로비에서 운영되니 참고해 주세요",
+                                  "청년부 겨울 수련회는 1월 15일(금)~17일(주일) 2박 3일 동안 양평 수양관에서 열립니다",
+                                  "청년부 겨울 수련회 등록은 1월 15일(금) ~ 17일(주일) 교육관 1층 로비에서 받습니다",
+                                  "점심 식사는 주일 예배 후~ 오후 2시까지 교육관 지하 식당에서 드실 수 있습니다",
+                                  "올해 성탄 바자회는 오전~ 오후 내내 본당 앞마당에서 열리니 많이 들러 주세요",
+                                  "이번 주 토요일 청년부 대청소는 10시~ 정오까지 교육관 전체에서 진행됩니다"])
+def test_a_range_tilde_never_ends_a_line(text):
+    for size in BODY_SIZES:
+        for qr in (False, True):
+            lines = wrap_text(text, ad_body_capacity_em(size, qr))
+            # It may start a line, before the end of its range ("~ 오후 4시"), but never end one.
+            assert _squeezed("".join(lines)) == _squeezed(text), lines
+            assert not any(line.endswith("~") for line in lines), (size, qr, lines)
+
+
+@pytest.mark.parametrize("day", ["31일(목)", "12월 31일(목),", "12월 31일 목요일", "[12월 31일]", "12월 31일（목）",
+                                 "(12월 31일, 목)"])
+def test_a_day_stays_on_the_line_of_its_time_in_any_form(day, monkeypatch):
+    import re
+
+    from abad import ads
+
+    texts = (f"청년부 새해 첫 모임이 송구영신 예배일 {day} 오후 2시에 교육관 3층 세미나실에서 있습니다",
+             f"성탄 칸타타 리허설은 {day} 오후 2시에 본당에서 진행되니 성가대원은 모두 참석해 주세요")
+    caps = [ad_body_capacity_em(size, qr) for size in BODY_SIZES for qr in (False, True)]
+    wraps = [(text, cap, wrap_text(text, cap)) for text in texts for cap in caps]
+    # Split only where together they would take one more line: forced together, they do.
+    monkeypatch.setattr(ads, "PROTECTED", [*ads.PROTECTED, re.compile(re.escape(day) + r"\s+오후 2시")])
+    for text, cap, lines in wraps:
+        if any(a.endswith(day) and b.startswith("오후 2시") for a, b in zip(lines, lines[1:])):
+            assert len(wrap_text(text, cap)) > len(lines), lines
+
+
+def test_tone_tildes_do_not_slow_a_long_card():
+    body = " ".join(("이번 주에도 맛있는 간식 준비했어요~", "많이 와 주세요~^^", "새가족 여러분도 환영해용~", "같이 찬양해요 ~",
+                     "기대해 주세요~♡", "오후 2시~ 4시 본당이에요~")[k % 6] for k in range(120))
+    start = time.perf_counter()
+    _cut("청년부 소식", body, [_img("qr.png", 600, 600, "신청")])
+    assert time.perf_counter() - start < 3.0  # about 0.2 s; generous for a slow machine
+
+
+@pytest.mark.parametrize("day", ["31일(목) 오후 2시에", "12월 31일 목요일 오후 2시에", "[12월 31일] 오전 11시에",
+                                 "12월 31일(목), 오후 2시에"])
+def test_a_day_kept_with_its_time_never_shrinks_the_text(day):
+    body = (f"청년부 송구영신 예배는 이번 달 {day} 본당 2층 대예배실에서 드리며 예배 후에는 다 같이 교육관 1층 로비에서 "
+            "떡국을 함께 나누니 새가족 여러분도 부담 없이 오셔서 함께해 주시고 많은 관심과 기도 부탁드립니다")
+    res, texts = _cut("송구영신 예배", body)
+    # Together, the day and its time would take a sixth line at 37 pt and the text a smaller size: they split.
+    assert [s.size for s in res.slides] == [37.0], texts
+
+
+def test_words_kept_together_never_take_a_line(monkeypatch):
+    texts = [f"{start} {middle} {end}"
+             for start in ("청년부 송구영신 예배는 이번 달", "성탄 칸타타 마지막 리허설은")
+             for middle in ("31일(목) 오후 2시에", "12월 31일 목요일 오후 2시에", "[12월 31일] 오전 11시에",
+                            "12월 31일(목), 오후 2시에", "(12월 31일, 목) 오전 11시에", "이번 주 월요~ 금요 새벽 5시에")
+             for end in ("본당 2층 대예배실에서 드리니 많이 참석해 주세요",
+                         "교육관 3층 세미나실에서 있으니 순서를 맡은 분들은 늦지 않게 와 주세요")]
+    caps = [ad_body_capacity_em(size, qr) for size in BODY_SIZES for qr in (False, True)]
+    kept = [wrap_text(text, cap) for text in texts for cap in caps]
+    monkeypatch.setattr("abad.ads._KEEP_TOGETHER", [])  # no day kept with its time, no weekday range kept whole
+    free = [wrap_text(text, cap) for text in texts for cap in caps]
+    assert all(len(k) <= len(f) for k, f in zip(kept, free))
+    assert kept != free  # and it does keep some together
+
+
+def test_an_open_ended_time_breaks_before_its_place_in_brackets():
+    text = "- 일시: 12월 20일(주일) 오후 2시~(교육관 3층 세미나실)"
+    for qr in (False, True):
+        assert wrap_text(text, ad_body_capacity_em(37.0, qr)) == ["- 일시: 12월 20일(주일) 오후 2시~", "(교육관 3층 세미나실)"]
+    res, _ = _cut("성탄 찬양 연습", f"{text}\n- 대상: 성탄 찬양에 함께할 청년 누구나\n- 준비물: 개인 악보와 필기도구",
+                  [_img("qr.png", 600, 600, "찬양 연습 신청")])
+    assert len(res.slides) == 1 and res.slides[0].size == 37.0
+    # A run of tildes stays whole: never "오후 2시~" | "~4시".
+    text = "성탄 찬양 연습은 12월 20일(주일) 오후 2시~~4시 교육관 3층 세미나실에서 모이니 늦지 않게 와 주세요"
+    for size in BODY_SIZES:
+        for qr in (False, True):
+            lines = wrap_text(text, ad_body_capacity_em(size, qr))
+            assert not any(line.endswith("~") for line in lines), (size, qr, lines)
+
+
+@pytest.mark.parametrize("text", [
+    "성탄 축제 준비하느라 다들 정말 고마워~ 12월 20일(주일) 오후 2시 본당에서 만나요",
+    "이번 주일에는 오랜만에 다 같이 모여~ 12월 20일(주일) 오후 2시 본당에서 성탄 축제가 열립니다",
+    "새가족 환영회에 맛있는 간식 많이 준비했어~ 3시부터는 환영회가 바로 시작되니 늦지 않게 와 주세요",
+    "올해 성탄 축제는 정말 좋아~ 2시부터 본당에서 시작하니 새가족 친구들도 꼭 데려와 주세요",
+    "예배 끝나고 다 같이 떡볶이 먹으러 갈래~ 4시에 교육관 1층 로비에서 기다릴게요",
+    "다들 성탄 축제 준비하느라 정말 수고 많았지~ 12월 20일(주일) 오후 2시에 본당에서 꼭 만나요",
+    "새가족 환영회에 친구들도 꼭 데려와줘~ 12월 20일(주일) 오후 2시 교육관 3층 세미나실이에요",
+    "이번 주일에는 오랜만에 다 같이 모여~ ^^ 오후 2시에 본당에서 성탄 축제가 시작합니다",
+])
+def test_a_casual_ending_keeps_its_tone_tilde_even_before_a_time(text):
+    for size in BODY_SIZES:
+        for qr in (False, True):
+            lines = wrap_text(text, ad_body_capacity_em(size, qr))
+            assert _squeezed("".join(lines)) == _squeezed(text), lines
+            assert not any(line[0] in "~^" for line in lines), (size, qr, lines)
+
+
+@pytest.mark.parametrize("text", ["청년부 신년 특별새벽기도회는 새해~ 1월 9일(금)까지 매일 새벽 5시 30분에 본당에서 드리니 많이 참석해 주세요",
+                                  "청년부 송년 감사 편지는 올해~ 12월 27일(주일)까지 교육관 1층 로비의 우체통에 넣어 주시면 됩니다"])
+def test_a_noun_that_ends_like_a_casual_word_still_starts_a_range(text):
+    # 새해 and 올해 end like 축하해, but a range starts there: its tilde stays with the end of the range.
+    for size in BODY_SIZES:
+        for qr in (False, True):
+            lines = wrap_text(text, ad_body_capacity_em(size, qr))
+            assert not any(line.endswith("~") for line in lines), (size, qr, lines)
+
+
+@pytest.mark.parametrize("days", ["월요~ 금요", "화요~ 목요", "월요일 ~ 금요일", "(월)~(금)", "월~금"])
+def test_a_range_of_weekdays_stays_on_one_line_if_it_can(days, monkeypatch):
+    import re
+
+    from abad import ads
+
+    texts = (f"청년부 새벽 기도회는 이번 주 {days} 새벽 5시 30분에 본당에서 모이니 많이 참석해 주시기 바랍니다",
+             f"청년부 성경 통독반은 매주 {days} 저녁 8시에 교육관 3층 세미나실에서 모이니 많이 참석해 주세요")
+    caps = [ad_body_capacity_em(size, qr) for size in BODY_SIZES for qr in (False, True)]
+    wraps = [(text, cap, wrap_text(text, cap)) for text in texts for cap in caps]
+    monkeypatch.setattr(ads, "PROTECTED", [*ads.PROTECTED, re.compile(re.escape(days))])
+    for text, cap, lines in wraps:
+        assert _squeezed("".join(lines)) == _squeezed(text), lines
+        assert not any(line.endswith("~") for line in lines), lines
+        if any(line.startswith("~") for line in lines):  # "~ 금요일" leads a line only if whole it takes one more
+            assert len(wrap_text(text, cap)) > len(lines), lines
+
+
+@pytest.mark.parametrize("text", ["성탄 찬양 연습은 12월 20일(주일) 본당에서 오전 10시~ 진행됩니다",
+                                  "성탄 찬양 연습은 12월 20일(주일) 청년부실 오후 2시~ 모입니다",
+                                  "성탄 찬양 연습은 12월 20일(주일) 본당 2층 저녁 7시~ 시작합니다",
+                                  "성탄 찬양 연습은 12월 20일(주일) 오후 2시~ 교육관 3층 세미나실에서 있습니다"])
+def test_an_open_ended_time_keeps_its_tilde_before_a_verb_or_a_place(text):
+    # "오전 10시~" is from 10 on: no end of a range follows, so no line starts with its tilde.
+    for size in BODY_SIZES:
+        for qr in (False, True):
+            lines = wrap_text(text, ad_body_capacity_em(size, qr))
+            assert _squeezed("".join(lines)) == _squeezed(text), lines
+            assert not any(line.startswith("~") for line in lines), (size, qr, lines)
+
+
+def test_a_range_between_two_words_may_still_break_before_its_tilde():
+    # Not "유아~초등" moved whole to the next line, which takes one more.
+    lines = wrap_text("이번 주 토요일 청년부 대청소는 유아~초등 3학년 교육관 전체에서 진행됩니다", ad_body_capacity_em(34.0, True))
+    assert lines == ["이번 주 토요일 청년부 대청소는 유아", "~초등 3학년 교육관 전체에서 진행됩니다"]
+
+
+def test_a_long_run_of_tildes_is_quick():
+    body = "~".join(str(k % 9 + 1) for k in range(3000))  # 5,999 characters and not one space
+    start = time.perf_counter()
+    _cut("안내", body)
+    # About 0.7 s, in step with the text's length. Scanning back over the whole run at each tilde grew with its square.
+    assert time.perf_counter() - start < 4.0
+
+
+@pytest.mark.parametrize("text", ["이번 주일에는 오랜만에 다 같이 모이고~ ^^ 오후 2시에 본당에서 성탄 축제가 시작합니다",
+                                  "성탄 축제 준비로 다들 수고 많으셨고 이번 주일 축제도 많이 기대되고~ ^^ 오후 2시에 본당에서 시작합니다",
+                                  "새가족 환영회에 맛있는 간식도 많이 준비되어 있고~ ♡ 3시부터는 환영회가 바로 시작되니 늦지 않게 와 주세요"])
+def test_marks_after_a_tilde_keep_it_with_its_words_after_any_ending(text):
+    # "~ ^^" is a tone whatever the word before it: a range needs an end, not marks.
+    for size in BODY_SIZES:
+        for qr in (False, True):
+            lines = wrap_text(text, ad_body_capacity_em(size, qr))
+            assert _squeezed("".join(lines)) == _squeezed(text), lines
+            assert not any(line[0] in "~^♡" for line in lines), (size, qr, lines)
 
 
 # -- which picture goes where -----------------------------------------------------------------------------------

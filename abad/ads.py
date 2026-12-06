@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
+from itertools import accumulate
 from pathlib import Path
 from typing import Callable
 
@@ -73,39 +75,120 @@ _PAY_QR = re.compile(
 ORG_WORDS = ("수원성교회", "청년공동체", "청년교구", "청년부", "아바드")
 QUOTES = "'\"‘’“”「」『』"
 
-# Spans that should not be split across lines.
-_WEEKDAY = r"(\s*\([^)]{1,4}\))?"
+# Spans that should not be split across lines. Each starts with a lookahead for its first letter: the
+# regex then skips ahead to it, several times faster on a long paragraph.
+_WEEKDAY = r"(\s*[(（][^)）]{1,4}[)）])"  # (목), and （목） from HWP
+_WEEKDAY_NAME = r"([월화수목금토일](요일?|(?![가-힣]))|주일)"  # 금, 금요, 금요일, 주일; not 일정, 수련회
+_DAY = rf"\d{{1,2}}\s*일{_WEEKDAY}"  # 31일(목)
 _DATE = (
-    r"((\d{4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일"  # 2026년 12월 20일
+    r"(?=\d)((\d{4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일"  # 2026년 12월 20일
     r"|\d{4}-\d{1,2}-\d{1,2}"  # 2026-12-20
     r"|(\d{4}\s*\.\s*)?\d{1,2}\s*\.\s*\d{1,2}\s*\.?"  # 2026. 12. 20.  12.20
     r"|(\d{4}/)?\d{1,2}/\d{1,2})"  # 12/20
     + _WEEKDAY
+    + "?"
 )
-_TIME = r"((오전|오후|아침|낮|저녁|밤|새벽)\s*)?\d{1,2}\s*(:\s*\d{2}|시(\s*\d{1,2}\s*분|\s*반)?)"
+_TIME = r"(?=[\d오아낮저밤새])((오전|오후|아침|낮|저녁|밤|새벽)\s*)?\d{1,2}\s*(:\s*\d{2}|시(\s*\d{1,2}\s*분|\s*반)?)"
 # A range may be written with a full-width tilde ("15일(금) ～ 17일(주일)", from HWP or the IME's symbol
 # list). Line breaks are chosen as if it were "~"; the slide shows what was written.
-TILDES = str.maketrans({"～": "~", "〜": "~", "∼": "~"})
-# A tilde right after a final ending (요, 다, …) with no number after it is a tone mark, not a range:
-# "기대해 주세요~ 새가족 여러분도". It is scored like "!", a sentence end.
-_TONE_TILDE = re.compile(r"(?<=[다요죠네자])[~～〜∼]+(?=\s|$)(?!\s*((오전|오후|아침|낮|저녁|밤|새벽)\s*)?\d)")
+TILDES = "～〜∼"
+_TILDE_RUN = re.compile(r"[~～〜∼]+")
+# A tilde after a final ending is a tone mark, not a range: "많이 와 주세요~ 새가족 여러분도", "감사합니당 ~^^",
+# "다들 고마워~". No range starts with "…주세요" or "…예요", so not even before a time: "기대해 주세요~ 오후 2시에
+# 시작해요". So is a tilde with only marks after it ("~^^", "~ ♡"): a range needs an end. It is scored like "!", a
+# sentence end, with the spaces before it and the marks after it.
+_TONE_TAIL = re.compile(r"(?:\s*[~～〜∼^♡♥❤!?.…ㅎㅋㅠㅜ☀-➿\U0001f300-\U0001faff])*")
+_NOT_TILDE = re.compile(r"[^\s~～〜∼]")
+# Casual and playful final endings that ends_statement leaves out: 주세용, 감사합니당, 축하해, 좋네, 가자, 모여, 기다려,
+# 고마워, 와줘, 해봐, 안 돼, 할 거야, 꼭 와. Not the nouns that end like them, where a range can start: 올해, 새해 (해),
+# 본당, 식당 (당), 참여, 대여 (여), 배려, 격려 (려), 파워, 타워 (워). _ends_in_tone tells the rest by the syllable before.
+_CASUAL_END = re.compile(
+    r"((?<=[세해어아게께래예에네지워와봐려셔져])[용염욤]|(?<![참기대급부증관잉수결잔])여|(?<![배염격장고])려"
+    r"|(?<=[니었았였했겠])당|[쥬죵줘봐돼셔져쳐켜펴]|(?<=[가-힣])(?<![올새난한])해|(?<![파타샤아])(?<!플라)워"
+    r"|(?<=[이거])야|(?<![가-힣])와|(?<!\d)[네자])$"
+)
+_MARKS = "~～〜∼^♡♥❤!?.…ㅎㅋㅠㅜ)]}>\"'”’」』"
+_FINALS = "_ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"  # a Hangul syllable's final consonant by index
+# What ends a range after its tilde: a number, a time of day or a weekday ("~ 오후 4시", "~17일", "~(금)", "~ 금요").
+# A tilde after a number or a time (_OPEN_START) with none of these after it is open-ended and stays with its start:
+# "오전 10시~ 진행됩니다" (from 10 on), "오후 2시~(교육관)". After a word, what follows ends the range: "유아 | ~초등".
+_RANGE_END = re.compile(rf"~+\s*[(\[]?\s*(\d|오전|오후|아침|점심|낮|저녁|밤|새벽|정오|자정|{_WEEKDAY_NAME})")
+_OPEN_START = re.compile(r"(\d[^\s~]*|오전|오후|아침|점심|낮|저녁|밤|새벽|정오|자정|후)$")
+_BREAKABLE = re.compile(r"[ (<\[「『~]")  # where a line may break: at a space, before a bracket or a tilde
+
+
+def _final(ch: str) -> str:
+    """The final consonant of a Hangul syllable, "" if it has none or is not one: 했 -> "ㅆ"."""
+    code = ord(ch) - 0xAC00 if len(ch) == 1 else -1
+    return _FINALS[code % 28].strip("_") if 0 <= code < 11172 else ""
+
+
+@lru_cache(maxsize=4096)  # the same words come back in every piece _cut_prose tries
+def _ends_in_tone(word: str) -> bool:
+    """Whether a tilde right after this word is a tone mark: the word ends a statement, casually too."""
+    if ends_statement(word):
+        return True
+    core = word.rstrip(_MARKS)
+    if _CASUAL_END.search(core):
+        return True
+    # By the syllable before: 어/아 after a closed one (있어, 먹어, 했어, 좋아, 얘들아; no verb stem ends in ㅇ and few
+    # in ㄴ, so not 영어, 단어, nor the languages 국어, 불어), 래/게/까 after ㄹ (할래, 갈게, 볼까), 지/니 after ㅆ (했지, 했니).
+    last, final = core[-1:], _final(core[-2:-1])
+    if last in ("어", "아"):
+        return final not in ("", "ㄴ", "ㅇ") and not core.endswith(("국어", "독어", "숙어", "불어", "일어"))
+    return (last in ("래", "게", "까") and final == "ㄹ") or (last in ("지", "니") and final == "ㅆ")
 
 
 def _scored(text: str) -> str:
     """The text as line breaks see it, one character for one: a range tilde as "~", a tone tilde as "!"."""
-    return _TONE_TILDE.sub(lambda m: "!" * len(m.group(0)), text).translate(TILDES)
+    if not _TILDE_RUN.search(text):
+        return text
+    out, pos, prev = [], 0, 0
+    for m in _TILDE_RUN.finditer(text):
+        if m.start() < pos:
+            continue  # among the marks after a tone tilde ("~^^~")
+        end = m.start()
+        while end > pos and text[end - 1].isspace():  # "주세요 ~"
+            end -= 1
+        start = end
+        while start > prev and not text[start - 1].isspace():  # the word, back to a space or the last tilde
+            start -= 1
+        prev = m.end()
+        stop = _TONE_TAIL.match(text, m.end()).end()
+        marks_only = (stop == len(text) or text[stop].isspace()) and bool(_NOT_TILDE.search(text, m.end(), stop))
+        if marks_only or (start < end and _ends_in_tone(text[start:end])):  # "오후 2시~ ^^", "주세요~"
+            out += (text[pos:end], "!" * (stop - end))
+            pos = prev = stop
+    out.append(text[pos:])
+    scored = "".join(out)
+    for tilde in TILDES:  # str.replace: far faster than str.translate on Korean text
+        scored = scored.replace(tilde, "~")
+    return scored
 
 
 PROTECTED = [
-    re.compile(rf"{_DATE}\)?(\s+{_TIME})?"),  # a date with its time, "(12월 25일) 오후 2시" too: keep together if possible
+    re.compile(rf"{_DATE}[)）]?(\s+{_TIME})?"),  # a date with its time, "(12월 25일) 오후 2시" too: keep together if possible
     re.compile(_DATE),  # never split the date itself, e.g. 1월 15일(화), 2026. 12. 20.(주일)
-    # the end of a range: 15일(금)~17일(주일), 오전 10시 ~ 오후 4시, 12월 1일(화) ~ 12월 20일(주일)
-    re.compile(rf"~\s*({_DATE}|{_TIME}|\d{{1,2}}\s*일{_WEEKDAY})"),
-    re.compile(r"\d{1,2}\s*일\s*\([^)]{1,4}\)"),  # a day with its weekday: 15일(수)부터 17일(금)까지
+    # the end of a range: 15일(금)~17일(주일), 오전 10시 ~ 오후 4시, 12월 1일(화) ~ 12월 20일(주일), 10시~ 정오,
+    # 월요일 ~ 금요일, (월)~(금)
+    re.compile(rf"~\s*({_DATE}|{_TIME}|\d{{1,2}}\s*일{_WEEKDAY}?|오전|오후|아침|점심|낮|저녁|밤|새벽|정오|자정"
+               rf"|[(（]?{_WEEKDAY_NAME}[)）]?)"),
+    re.compile(_DAY),  # a day with its weekday: 15일(수)부터 17일(금)까지
     re.compile(r"\d+\s*박\s*\d+\s*일"),  # 2박 3일
     re.compile(_TIME),
     re.compile(r"\d{2,3}-\d{3,4}-\d{4}"),  # phone numbers
     re.compile(r"\d[\d,.]*(\s*[만천백억](\s*\d[\d,.]*)?)*\s*(원|명|개|회|팀|분|초|시간|주|%)"),  # 3만 원, 1만 5천 원
+]
+# Kept on one line unless that takes one more line, unlike PROTECTED, and priced under a split bracketed phrase:
+# a date in the other ways it is written next to its time ("31일(목) 오후 2시", "12월 31일 목요일 오후 2시",
+# "12월 31일(목), 오후 2시", "[12월 31일] 오전 11시", "(12월 31일, 목) 오전 11시"), and a range of weekdays
+# ("월요~ 금요", "(월)~(금)").
+_KEEP_TOGETHER = [
+    re.compile(
+        rf"(?=\d)({_DATE}|\d{{1,2}}\s*일{_WEEKDAY}?)(\s+[월화수목금토일]요일|,\s*{_WEEKDAY_NAME}(?=\s*[)\]]))?"
+        rf"([)\]）］]?,?\s+{_TIME})?"
+    ),
+    re.compile(rf"(?=[(（월화수목금토일주])(?<![가-힣\d])[(（]?{_WEEKDAY_NAME}[)）]?\s*~+\s*[(（]?{_WEEKDAY_NAME}[)）]?"),
 ]
 # Words a line can end with when the sentence carries on: particles, connective and adnominal endings.
 _OPEN_ENDINGS = (
@@ -332,6 +415,7 @@ class _Break:
     end: int  # line ends before this index
     start: int  # next line starts at this index
     penalty: float
+    keep: float = 0.0  # what a line break here costs on top, inside a _KEEP_TOGETHER span; a slide cut ignores it
 
 
 def wrap_text(text: str, capacity_em: float, source_breaks: set[int] | None = None) -> list[str]:
@@ -355,40 +439,65 @@ def _break_nodes(text: str, source_breaks: set[int]) -> list[_Break]:
 
 
 def _wrap_path(text: str, nodes: list[_Break], capacity_em: float) -> list[int] | None:
-    """The cheapest line breaks as node indices, first and last node included (None if there are none)."""
-    n = len(nodes)
+    """The cheapest line breaks as node indices, first and last node included (None if there are none).
+
+    A _KEEP_TOGETHER span stays on one line only if that takes no more lines than breaking it: its price is under
+    a line's, but enough of them broken in one paragraph would add up to one.
+    """
     widths = em_prefix(text, GIMPO)
-    best: list[tuple[float, int]] = [(0.0, -1)] + [(float("inf"), -1)] * (n - 1)
+    letters = list(accumulate((ch.isalnum() for ch in text), initial=0))  # letters and digits before each index
+    # The line from node i to node k is text[starts[i]:ends[k]], without spaces at either end.
+    starts, ends = [], []
+    for node in nodes:
+        a, b = node.start, node.end
+        while a < len(text) and text[a].isspace():
+            a += 1
+        while b > 0 and text[b - 1].isspace():
+            b -= 1
+        starts.append(a)
+        ends.append(b)
+    path = _cheapest(widths, letters, starts, ends, [nd.penalty + nd.keep for nd in nodes], capacity_em)
+    if any(nd.keep for nd in nodes):
+        free = _cheapest(widths, letters, starts, ends, [nd.penalty for nd in nodes], capacity_em)
+        if free is not None and (path is None or len(free) < len(path)):
+            return free
+    return path
+
+
+def _cheapest(widths: list[float], letters: list[int], starts: list[int], ends: list[int], penalties: list[float],
+              capacity_em: float) -> list[int] | None:
+    """_wrap_path's search: a line from node i to node k is the text from starts[i] to ends[k]."""
+    n = len(penalties)
+    inf = float("inf")
+    best: list[float] = [0.0] + [inf] * (n - 1)
+    back = [-1] * n
     for k in range(1, n):
         last = k == n - 1
+        b = ends[k]
         for i in range(k - 1, -1, -1):
-            if best[i][0] == float("inf"):
-                continue
-            a, b = nodes[i].start, nodes[k].end  # the line is text[a:b] without spaces at either end
-            while a < b and text[a].isspace():
-                a += 1
-            while b > a and text[b - 1].isspace():
-                b -= 1
-            if a == b:
+            a = starts[i]
+            if best[i] == inf or a >= b:
                 continue
             width = (widths[b] - widths[a]) / 100  # == estimate_em(text[a:b]), without measuring it again
             if width > capacity_em:
                 if i == k - 1:  # an unbreakable piece wider than the box
-                    cost = best[i][0] + LINE_COST + 10_000
-                    if cost < best[k][0]:
-                        best[k] = (cost, i)
+                    cost = best[i] + LINE_COST + 10_000
+                    if cost < best[k]:
+                        best[k], back[k] = cost, i
                 break  # going further left only makes the line longer
-            cost = best[i][0] + LINE_COST
+            cost = best[i] + LINE_COST
+            if letters[b] == letters[a]:
+                cost += 10_000  # marks alone ("~", "^^"): worse than any split, as bad as a line too wide
             if not last:
                 slack = (capacity_em - width) / capacity_em
-                cost += nodes[k].penalty + SLACK_WEIGHT * slack * slack
+                cost += penalties[k] + SLACK_WEIGHT * slack * slack
             elif i > 0 and width < 0.2 * capacity_em:
                 cost += 5.0  # avoid a one-word last line
-            if cost < best[k][0]:
-                best[k] = (cost, i)
+            if cost < best[k]:
+                best[k], back[k] = cost, i
     path = [n - 1]
     while path[-1] > 0:
-        i = best[path[-1]][1]
+        i = back[path[-1]]
         if i < 0:
             return None
         path.append(i)
@@ -396,23 +505,40 @@ def _wrap_path(text: str, nodes: list[_Break], capacity_em: float) -> list[int] 
 
 
 def _break_candidates(text: str, source_breaks: set[int]) -> list[_Break]:
-    protected = _protected_spans(text)
-    brackets = _bracket_spans(text)
+    protected = _inside(_protected_spans(text), len(text))
+    brackets = _inside(_bracket_spans(text), len(text))
+    together = _inside([(m.start(), m.end()) for rx in _KEEP_TOGETHER for m in rx.finditer(text)], len(text))
     out: list[_Break] = []
-    for idx, ch in enumerate(text):
-        if idx == 0:
-            continue
+    for m in _BREAKABLE.finditer(text, 1):
+        idx, ch = m.start(), m.group()
+        # Under the price of a split bracketed phrase (50), and _wrap_path never lets it take one more line; not on top
+        # of PROTECTED, whose price stays.
+        keep = 40.0 if together[idx] and not protected[idx] else 0.0
         if ch == " ":
-            prev_word = text[text.rfind(" ", 0, idx) + 1 : idx]
             nxt = text[idx + 1 : idx + 2]
+            if nxt == "~" and _open_ended(text, idx + 1):
+                continue  # "오전 10시 ~": an open-ended time keeps its tilde
+            prev_word = text[text.rfind(" ", 0, idx) + 1 : idx]
             pen = _space_penalty(prev_word, nxt)
             if idx in source_breaks:
                 pen = min(pen, 0.0)
-            out.append(_Break(idx, idx + 1, pen + _inside_penalty(idx, protected, brackets)))
-        elif ch in "(<[「『~" and text[idx - 1] not in " (<[":
-            pen = 0.5 if ch == "~" else 1.5
-            out.append(_Break(idx, idx, pen + _inside_penalty(idx, protected, brackets)))
+            out.append(_Break(idx, idx + 1, pen + _inside_penalty(idx, protected, brackets), keep))
+        elif ch in "(<[「『~" and text[idx - 1] not in " (<[" and text[idx - 1 : idx + 1] != "~~":
+            if ch == "~" and _open_ended(text, idx):
+                continue  # "오전 10시~", "오후 2시~ 진행됩니다": no line holds the tilde alone or starts with it
+            pen = 0.5 if ch == "~" else 1.5  # "…오후 2시~" | "(교육관 3층)": before a bracket, after a tilde too
+            out.append(_Break(idx, idx, pen + _inside_penalty(idx, protected, brackets), keep))
     return out
+
+
+def _open_ended(text: str, at: int) -> bool:
+    """Whether the tilde at index at follows a number or a time and nothing after it ends a range: "10시~ 진행됩니다"."""
+    if _RANGE_END.match(text, at):
+        return False
+    end = at
+    while end and text[end - 1] == " ":
+        end -= 1
+    return bool(_OPEN_START.search(text, max(text.rfind(" ", 0, end) + 1, end - 24), end))  # the word before it
 
 
 def _space_penalty(prev_word: str, next_char: str) -> float:
@@ -434,7 +560,9 @@ def _space_penalty(prev_word: str, next_char: str) -> float:
     if last in "-~":
         return 2.0
     core = prev_word.rstrip(")]>\"'")
-    if any(core.endswith(e) for e in CONNECTIVE_ENDINGS) and not core.endswith(("에서", "로서")):  # 수양관에서: a place
+    if core.endswith(("에서", "로서")):  # after a place ("…본관에서"): less of a pause than a clause ending (~며, ~고)
+        return 2.0
+    if core.endswith(CONNECTIVE_ENDINGS):
         return 1.5
     if core.endswith("때"):
         return 2.0
@@ -459,14 +587,21 @@ def _bracket_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _inside_penalty(pos: int, protected: list[tuple[int, int]], brackets: list[tuple[int, int]]) -> float:
-    pen = 0.0
+def _inside(spans: list[tuple[int, int]], n: int) -> list[int]:
+    """For each index of a text n long, how many of the spans hold it strictly inside them."""
+    diff = [0] * (n + 1)
+    for s, e in spans:
+        if e - s > 1:
+            diff[s + 1] += 1
+            diff[e] -= 1
+    return list(accumulate(diff))
+
+
+def _inside_penalty(pos: int, protected: list[int], brackets: list[int]) -> float:
+    """protected, brackets: _inside of the protected spans and the bracketed phrases."""
     # An extra line is better than a split date, time, phone number or amount. Spans nest (a date
     # inside "date + time"), so breaking between a date and its time costs less than inside either.
-    pen += 2 * LINE_COST * sum(1 for s, e in protected if s < pos < e)
-    if any(s < pos < e for s, e in brackets):
-        pen += 50.0
-    return pen
+    return 2 * LINE_COST * protected[pos] + (50.0 if brackets[pos] else 0.0)
 
 
 def wrap_para(para: AdPara, size: float, qr: bool) -> list[str]:
@@ -603,8 +738,8 @@ def _cut_prose(para: AdPara, qr: bool) -> list[AdPara] | None:
     goes where a reader pauses: the author's own line break, a sentence end, a comma, a connective
     ending (~며, ~고), never inside a date or brackets, even if that takes another slide. An extra
     slide costs what it costs in best_grouping (10); a cut costs 6 × _slide_cut_penalty squared
-    (96 mid-phrase, 150 before a bracket or inside a range, 24 after a bracket, 13.5 after ~며, 6 after
-    a comma, 0 at a sentence end); even pieces break ties.
+    (96 mid-phrase, 150 before a bracket or inside a range, 54 after a bracket, 24 after a place (~에서),
+    13.5 after ~며, 6 after a comma, 0 at a sentence end); even pieces break ties.
     """
     per = _max_lines(BODY_SIZES[0])
     lines = [ln for ln in (re.sub(r"\s+", " ", x).strip() for x in para.lines) if ln]
@@ -617,9 +752,10 @@ def _cut_prose(para: AdPara, qr: bool) -> list[AdPara] | None:
         pos += 1
     nodes = _break_nodes(text, source_breaks)
     last = len(nodes) - 1
-    cut_pen = [_slide_cut_penalty(text, node) for node in nodes]
+    scored = _scored(text)  # once: scoring it for every node took longer than the cutting
+    cut_pen = [_slide_cut_penalty(scored, node) for node in nodes]
     # after a bracket is a pause to look at, but often mid-phrase ("새가족(등록 6개월 이내) | 여러분은")
-    price = [3.0 if _after_bracket(text, node) and 2.0 < node.penalty <= 4.0 else p for p, node in zip(cut_pen, nodes)]
+    price = [3.0 if _after_bracket(scored, node) and 2.0 < node.penalty <= 4.0 else p for p, node in zip(cut_pen, nodes)]
     wrapped = _wrap_path(text, nodes, ad_body_capacity_em(BODY_SIZES[0], qr)) or [0, last]
     # Each piece ends at a line end of the whole sentence's own wrap, or at one of the three best pauses
     # inside one of its lines, both the earliest and the latest three among equals: a line of a long list
@@ -659,22 +795,22 @@ def _cut_prose(para: AdPara, qr: bool) -> list[AdPara] | None:
     return [piece(a, b) for a, b in zip(path, path[1:])]
 
 
-def _after_bracket(text: str, node: _Break) -> bool:
-    before = _scored(text)[: node.end].rstrip()[-1:]
+def _after_bracket(scored: str, node: _Break) -> bool:
+    """Whether the break is a space right after a bracketed phrase. scored: the text as _scored gives it."""
+    before = scored[: node.end].rstrip()[-1:]
     return node.start != node.end and bool(before) and before in ")]>」』"
 
 
-def _slide_cut_penalty(text: str, node: _Break) -> float:
+def _slide_cut_penalty(scored: str, node: _Break) -> float:
     """What it costs to end a slide at a line break: the break's own penalty, with two exceptions.
 
     Ending a slide inside a range or before a bracketed phrase ("15일(금)" | "~17일(주일)", "8만원" |
     "(지원금 포함)"), which a line may do, costs more than a cut mid-phrase, so it happens only when nothing
     else fits. Right after a bracketed phrase is a pause ("…주제 강의(외부 강사 초청)" | "오후 조별 활동…"),
-    like a comma, unless the space is itself inside brackets or a date.
+    like a comma, unless the space is itself inside brackets or a date. scored: the text as _scored gives it.
     """
-    text = _scored(text)
-    before = text[: node.end].rstrip()[-1:]
-    after = text[node.start :].lstrip()[:1]
+    before = scored[: node.end].rstrip()[-1:]
+    after = scored[node.start :].lstrip()[:1]
     if node.start == node.end or (after and after in "~(<[「『") or (before and before in "~-"):
         return max(node.penalty, 5.0)
     if before and before in ")]>」』" and node.penalty <= 4.0:  # 4.0: a plain space, not inside anything
