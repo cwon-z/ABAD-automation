@@ -33,20 +33,26 @@ else is deterministic code.
      and never inside a range such as `15일(금)~17일(주일)` or before a bracketed phrase.
    - Notes to the people running the slides are followed and taken off the slides. `첨부한 이미지
      띄워주세요` (or `포스터 화면에 띄워 주시기 바랍니다`, `웹자보 띄워주세요`, …) shows the item as its poster;
-     `QR코드 화면에 띄워 주세요` puts its QR code on its text slide. Only the note is removed: in
+     `QR코드 화면에 띄워 주세요` puts its QR code on its text slide; `텍스트로 띄워 주세요` keeps it as text.
+     Notes not to show something are followed too: `QR은 안 띄워도 돼요` leaves the QR code out, and
+     `포스터는 띄우지 마세요` keeps the item as text. Only the note is removed: in
      `1월 10일까지 신청해 주세요. (QR코드 띄워 주세요)` the sign-up stays. A note after the ● title works
      too. A request to show something elsewhere (`인증 사진을 단톡방에 띄워 주세요`) is meant for the
-     congregation and stays on the slide.
-   - QR codes and posters are matched to items by their captions. An uncaptioned QR code goes to the
-     item whose note asks for one, else the one whose text mentions a QR code, else the one mentioning
-     a link or sign-up. If two items are equally likely, it is left out and the report says so.
+     congregation and stays on the slide, and so does a promise (`뽑힌 사진은 화면에 띄워 줄게요`). The
+     report lists every note it followed.
+   - Each picture on the card is taken for a QR code or a poster by its caption, else by its file
+     name, else by its pixels (a QR code's corner squares). It goes to the item its caption or file
+     name names. An unnamed poster goes to an item whose note asks for a picture. An unnamed QR code
+     goes to the item whose note asks for one, else the one whose text points at a QR code, else the
+     one mentioning a link or sign-up. When two items are equally likely, or a picture fits no item, it
+     is left out and the report says so; when it had to guess, the report asks you to check.
    - A 광고 title too long for one line is shortened, first by rules and then, if needed, by Claude.
 4. **Checks the deck**: line widths, line counts, notes and QR size. It also renders preview contact
    sheets with LibreOffice.
 5. **Writes the report** (`report.md` and `report.json`). It covers:
    - each song with its key and form;
    - repeats added (from the sheet, or from an `x2` in the lyrics when the sheet wasn't read);
-   - shortened 광고 titles;
+   - shortened 광고 titles, and the notes on the 광고 card that were followed;
    - missing lyrics, images or QR codes;
    - songs the 큐시트 lists that don't match the card's song headings;
    - the other `[자막2]` items in the 큐시트 (BGM, videos, and so on);
@@ -54,7 +60,8 @@ else is deterministic code.
 
 Without an API key, or with `ABAD_AI=0`, the deck is still built from the lyrics alone. An
 Interlude slide goes wherever the lyrics have a double blank line or a `간주` label, a stanza marked
-`x2` is shown twice, and the report asks you to check those slides.
+`x2` is shown twice, and the report lists each of those slides to check (Interlude slides under
+warnings, extra passes under repeats added).
 
 ## Set up with Docker
 
@@ -90,10 +97,15 @@ curl -X POST https://abad.example.org/runs \
 
 It answers `202` with a `run_id` straight away. A run takes about a minute without AI and a few
 minutes with it. Poll `GET /runs/{run_id}` until `status` is `ok`, `warnings` or `failed`. The answer
-then holds `deck_url` and `report_url`. These links carry a per-run download key, so you can share
-them without the API token.
+then holds `report_url` and, when a deck was built, `deck_url`; a failed run has only the report,
+and its `summary` says why. These links carry a per-run download key, so you can share them without
+the API token.
 
-`scripts/trigger.sh` does all of this and saves the deck and report:
+`scripts/trigger.sh` does all of this and saves the deck and report to `ABAD_OUT` (default: the
+current folder). It checks the run every `ABAD_POLL` seconds (default 15) and waits through a server
+restart. It exits with 0 when the deck was built and saved, and with 1 when the run failed, the server
+could not be reached or refused the request (e.g. a wrong token), a download failed, or the run did
+not finish within `ABAD_TIMEOUT` seconds (default 1800). `ABAD_NO_AI=1` runs it without AI:
 
 ```bash
 ABAD_URL=https://abad.example.org ABAD_API_TOKEN=… scripts/trigger.sh              # coming Sunday
@@ -116,18 +128,22 @@ you can start it by hand with `POST /runs`.
 ### Notification
 
 Set `ABAD_NOTIFY_URL` to a Slack, Discord or n8n incoming webhook, or any address that takes a
-JSON POST with a `text` field. After every run it gets a summary with:
+JSON POST with a `text` field. After every run, from the server or from `python -m abad run`
+(`--no-notify` skips it), it gets a summary with:
 
-- the download links;
+- the download links (when `ABAD_PUBLIC_BASE_URL` is set): the report, and the deck when one was built;
 - missing items;
 - repeats added;
 - shortened titles;
 - the other `[자막2]` items.
 
+Its first line is the run's summary; for a failed run it says why the run failed.
+
 ## API
 
 Every endpoint except `/healthz` needs `Authorization: Bearer <ABAD_API_TOKEN>`. File downloads also
-accept `?key=<download key>` in place of the token.
+accept `?key=<download key>` in place of the token. There are no `/docs`, `/redoc` or `/openapi.json`
+pages; the table below is the whole API.
 
 | Method and path | What it does |
 |---|---|
@@ -145,7 +161,7 @@ accept `?key=<download key>` in place of the token.
 |---|---|
 | `date` | Service date, `YYYY-MM-DD`. Default: the coming Sunday. |
 | `wait` | `true` to answer only when the run is done. Some proxies time out first, so polling is safer. |
-| `ai` | `false` to skip sheet-music reading for this run. |
+| `ai` | `false` to skip the AI for this run: sheet-music reading and 광고 title shortening. |
 | `render` | `false` to skip the previews. |
 | `arrangements` | Hand-written arrangements by song title. These songs skip the AI step. |
 
@@ -159,7 +175,10 @@ accept `?key=<download key>` in place of the token.
 - **Rebuild without Notion**, from what a run saved:
   `python -m abad run --service-json /data/runs/<run>/service.json`.
 - **Compare with an approved deck**: `python -m abad compare approved.pptx built.pptx`. This lists
-  the slides whose text, font sizes, notes or pictures differ.
+  the slides whose text, font sizes, notes or pictures differ, and exits with 1 if any do. Pictures
+  are paired by where they sit and compared by position and size (0.1 in tolerance) and by content
+  (an average hash): the same picture saved again still matches, another poster or QR code does not,
+  but a small edit inside a picture, such as one changed date, may not show.
 
 ## Settings
 
@@ -169,15 +188,15 @@ The full list is in `.env.example`.
 |---|---|---|
 | `ABAD_HUB_URL` | – | Required. Link to the public 아바드 주일 자료 page. |
 | `ABAD_API_TOKEN` | – | Required for `serve`. Bearer token for the API. |
-| `ANTHROPIC_API_KEY` | – | Claude API key, for the sheet music. |
-| `ABAD_PUBLIC_BASE_URL` | – | Public address used in download links. |
-| `ABAD_NOTIFY_URL` | – | Webhook (an `https://` address) that receives a summary after each run. |
+| `ANTHROPIC_API_KEY` | – | Claude API key, for the sheet music and long 광고 titles. |
+| `ABAD_PUBLIC_BASE_URL` | – | Public address used in download links (run results and notifications). Without it, notifications carry no links. |
+| `ABAD_NOTIFY_URL` | – | Webhook (an `https://` address) that receives a summary after each run, from the server or `python -m abad run` (`--no-notify` skips it). |
 | `ABAD_WEEKLY_AT` | – | Built-in schedule, e.g. `SAT 21:00`. |
-| `ABAD_TZ` | `Asia/Seoul` | Time zone for dates and the schedule. |
-| `ABAD_PORT` | `8000` | Port the API listens on. The container's health check uses it too. |
-| `ABAD_AI` | `1` | `0` lays out songs from the lyrics only. |
-| `ABAD_MODEL` | `claude-opus-5-5` | Model for the sheet music. |
-| `ABAD_EFFORT` | `high` | `low` … `max`. Lower is cheaper. |
+| `ABAD_TZ` | `Asia/Seoul` | IANA time zone for dates and the schedule (`Asia/Seoul`, not `KST`). An unknown name stops `serve`, `run` and `fetch` with an error. |
+| `ABAD_PORT` | `8000` | Port the API listens on. The container's health check uses it too, and `docker-compose.yml` publishes the same port on the host. |
+| `ABAD_AI` | `1` | `0` turns the AI off: songs are laid out from the lyrics only, and 광고 titles are shortened by the rules alone. |
+| `ABAD_MODEL` | `claude-opus-5-5` | Model for the AI steps: the sheet music and long 광고 titles. |
+| `ABAD_EFFORT` | `high` | `low` … `max`, for reading the sheet music. Lower is cheaper. |
 | `ABAD_AI_FALLBACKS` | `default` | Server-side fallback if the model declines a request. `off` disables it. |
 | `ABAD_RENDER` | `1` | LibreOffice previews. |
 | `ABAD_FONTS_DIR` | – | Folder of extra font files for the previews, e.g. GimpoGothic and Paperlogy. |
@@ -244,8 +263,8 @@ Code layout:
 | `abad/lyrics.py`, `abad/ads.py`, `abad/textfit.py` | Lyrics, 광고 layout, text measurement. |
 | `abad/ai.py`, `abad/arrangement.py` | The sheet-music request, and how its answer is checked (or replaced without AI). |
 | `abad/deck/` | Slide plan and `.pptx` writer. |
-| `abad/qa.py`, `abad/report.py` | Checks, previews, report. |
-| `abad/pipeline.py`, `abad/server.py`, `abad/__main__.py` | One run, the HTTP API and scheduler, the command line. |
+| `abad/qa.py`, `abad/report.py`, `abad/compare.py` | Checks, previews, report, deck comparison. |
+| `abad/pipeline.py`, `abad/server.py`, `abad/notify.py`, `abad/__main__.py` | One run, the HTTP API and scheduler, run notifications, the command line. |
 
 ## Limits
 

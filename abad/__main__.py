@@ -16,10 +16,11 @@ def main(argv: list[str] | None = None) -> int:
 
     run = sub.add_parser("run", help="build one deck now")
     run.add_argument("--date", help="service date YYYY-MM-DD (default: the coming Sunday)")
-    run.add_argument("--no-ai", action="store_true", help="don't read sheet music with AI")
+    run.add_argument("--no-ai", action="store_true", help="don't use AI (sheet music, long 광고 titles)")
     run.add_argument("--no-render", action="store_true", help="skip the LibreOffice preview")
     run.add_argument("--service-json", type=Path, help="rebuild from a saved service.json instead of Notion")
     run.add_argument("--arrangements", type=Path, help="JSON file of hand-written arrangements by song title")
+    run.add_argument("--no-notify", action="store_true", help="don't send the summary to ABAD_NOTIFY_URL")
 
     serve = sub.add_parser("serve", help="run the HTTP API")
     serve.add_argument("--host", default="0.0.0.0")
@@ -42,9 +43,14 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(result.lines()))
         return 0 if result.same else 1
 
-    from .config import load_settings
+    from .config import check_timezone, load_settings
 
     settings = load_settings()
+    try:
+        check_timezone(settings.timezone)  # every command below reads dates in ABAD_TZ
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 2
 
     if args.command == "serve":
         if not settings.api_token and not settings.allow_no_auth:
@@ -58,23 +64,33 @@ def main(argv: list[str] | None = None) -> int:
 
         from .server import create_app
 
-        uvicorn.run(create_app(settings), host=args.host, port=port, log_level="info")
+        try:
+            app = create_app(settings)
+        except ValueError as exc:  # a bad ABAD_NOTIFY_URL or ABAD_WEEKLY_AT
+            print(exc, file=sys.stderr)
+            return 2
+        uvicorn.run(app, host=args.host, port=port, log_level="info")
         return 0
 
     if args.command == "fetch":
         from .dates import parse_service_date
-        from .notion import fetch_service
+        from .notion import NotionError, fetch_service
         from .pipeline import new_run
 
         service_date = parse_service_date(args.date, settings.timezone)
         _, run_dir = new_run(settings, service_date)
-        svc = fetch_service(service_date, settings, run_dir)
+        try:
+            svc = fetch_service(service_date, settings, run_dir)
+        except NotionError as exc:
+            print(f"NotionError: {exc}", file=sys.stderr)
+            return 1
         svc.save(run_dir / "service.json")
         print(run_dir / "service.json")
         for issue in svc.issues:
             print(" -", issue)
         return 0
 
+    from .notify import notify
     from .pipeline import run_pipeline
 
     overrides = json.loads(args.arrangements.read_text(encoding="utf-8")) if args.arrangements else None
@@ -91,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     if result.deck_path:
         print(f"deck:       {result.deck_path}")
     print(f"report:     {result.run_dir / 'report.md'}")
+    if not args.no_notify:
+        notify(settings, result)  # the same summary a server run sends; does nothing without ABAD_NOTIFY_URL
     return 0 if result.status != "failed" else 1
 
 

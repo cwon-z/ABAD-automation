@@ -223,18 +223,22 @@ def fallback_arrangement(stanzas: list[Stanza], reason: str) -> Arrangement:
     """Every stanza in order, as the lyrics file lays it out.
 
     A double blank line or a "간주"/"Interlude" label marks an instrumental break, so it becomes an
-    Interlude slide (bar count unknown without the sheet). A stanza marked "x2" is shown that many
-    times; validate_and_repair lists each extra pass under the repeats added.
+    Interlude slide (bar count unknown without the sheet), and a warning asks to check it. A stanza
+    marked "x2" is shown that many times; validate_and_repair lists each extra pass under the
+    repeats added.
     """
-    arr = Arrangement(source="fallback")
+    arr = Arrangement(source="fallback", warnings=[reason])
     for st in stanzas:
         is_break = bool(BREAK_LABEL.match(st.label))
         if arr.items and (st.gap_before >= 2 or is_break):
             arr.items.append(ArrItem("interlude", note="악보를 읽지 못해 마디 수를 모릅니다. 확인해 주세요."))
+            why = f"가사의 '{st.label}' 표시" if is_break else "가사의 빈 줄 두 개"
+            first = st.lines[0] if st.lines else ""
+            arr.warnings.append(f"{st.index}번째 단락 「{first}」 앞에 Interlude 슬라이드를 넣었습니다 ({why}). "
+                                "마디 수를 확인해 주세요.")
         section = "" if is_break else st.label
         times = repeat_count(st.repeat_mark) if st.repeat_mark else 1
         arr.items.extend(ArrItem("lyrics", st.index, section=section) for _ in range(times))
-    arr.warnings.append(reason)
     return arr
 
 

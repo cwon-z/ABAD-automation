@@ -28,7 +28,7 @@ from .deck import SongPlan, build_plan, write_deck
 from .lyrics import parse_lyrics
 from .model import ServiceData, title_key
 from .qa import QAResult, run_qa
-from .report import Report, build_report, summary_line, to_markdown
+from .report import Report, build_report, failed_line, summary_line, to_markdown
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,8 @@ class RunResult:
 
     @property
     def summary(self) -> str:
-        return summary_line(self.report) if self.report else f"{self.service_date} 자막2: failed — {self.error}"
+        """One line for logs and notifications; a failed run's line ends with its error."""
+        return summary_line(self.report) if self.report else failed_line(self.service_date, self.error)
 
 
 # -- run folders -----------------------------------------------------------------------------------
@@ -213,7 +214,7 @@ def _run(
         shortener = None
         if reader is not None:
             shortener = reader.shorten_title
-        ads = build_ads(svc.ads.code_text, svc.ads.images, ai_shortener=shortener)
+        ads = build_ads(svc.ads.code_text, svc.ads.images, ai_shortener=shortener, base_dir=run_dir)
     if reader is not None:
         ai_info.update(reader.usage.to_dict())
 

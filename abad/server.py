@@ -23,7 +23,6 @@ import json
 import logging
 import re
 import threading
-import urllib.request
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -35,9 +34,11 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import __version__
-from .config import Settings, load_settings
+from .config import Settings, check_timezone, load_settings
 from .dates import parse_service_date, upcoming_sunday
-from .pipeline import RunResult, new_run, read_status, run_pipeline, write_status
+from .notify import notify
+from .pipeline import new_run, read_status, run_pipeline, write_status
+from .report import failed_line
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,9 @@ WEEKDAYS = {"MON": 0, "TUE": 1, "WED": 2, "THU": 3, "FRI": 4, "SAT": 5, "SUN": 6
 class RunRequest(BaseModel):
     date: str | None = Field(default=None, description="Service date (YYYY-MM-DD). Default: the coming Sunday.")
     wait: bool = Field(default=False, description="Answer only when the run has finished.")
-    ai: bool | None = Field(default=None, description="Read sheet music with AI (default: ABAD_AI).")
+    ai: bool | None = Field(
+        default=None, description="Use AI for the sheet music and long 광고 titles (default: ABAD_AI)."
+    )
     render: bool | None = Field(default=None, description="Render a preview (default: ABAD_RENDER).")
     arrangements: dict[str, Any] | None = Field(
         default=None, description="Hand-written arrangements by song title; these songs skip the AI step."
@@ -87,7 +90,9 @@ class Runner:
                 )
             except Exception:  # noqa: BLE001 - run_pipeline already records its own failures
                 log.exception("run %s crashed", run_id)
-                write_status(run_dir, status="failed", error="internal error (see the server log)")
+                error = "internal error (see the server log)"
+                write_status(run_dir, status="failed", error=error,
+                             summary=failed_line(service_date.isoformat(), error))
             finally:
                 self.current = None
                 self.lock.release()
@@ -97,46 +102,6 @@ class Runner:
 
         threading.Thread(target=work, name=f"run-{run_id}", daemon=True).start()
         return run_id, run_dir, finished
-
-
-# -- notifications -------------------------------------------------------------------------------
-def notify(settings: Settings, result: RunResult) -> None:
-    """POST a short summary to ABAD_NOTIFY_URL: `text` for Slack and n8n, `content` for Discord.
-
-    Never raises: a notification that can't be sent is logged, and the run keeps its status.
-    """
-    if not settings.notify_url:
-        return
-    try:
-        _send_notification(settings, result)
-    except Exception as exc:  # noqa: BLE001 - a failed notification must not fail the run
-        log.warning("notification failed: %s", exc)
-
-
-def _send_notification(settings: Settings, result: RunResult) -> None:
-    status = read_status(result.run_dir)
-    lines = [result.summary]
-    if settings.public_base_url and status.get("download_key"):
-        base = f"{settings.public_base_url}/runs/{result.run_id}"
-        key = status["download_key"]
-        lines.append(f"Deck: {base}/deck?key={key}")
-        lines.append(f"Report: {base}/report.md?key={key}")
-    rep = result.report
-    if rep is not None:
-        for title in ("missing", "repeats_added"):
-            for item in getattr(rep, title)[:10]:
-                lines.append(f"• {item}")
-        for t in rep.shortened_titles:
-            lines.append(f"• 광고 제목 줄임: {t['original']} → {t['shortened']}")
-        for item in rep.other_jamak2:
-            lines.append(f"• [자막2] {item['cue']}: {item['task']}")
-    text = "\n".join(lines)
-    body = json.dumps({"text": text, "content": text[:1990]}).encode("utf-8")
-    # Discord's front end turns away the default Python-urllib user agent.
-    headers = {"Content-Type": "application/json", "User-Agent": f"abad-deck-builder/{__version__}"}
-    req = urllib.request.Request(settings.notify_url, data=body, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as res:  # noqa: S310 - URL comes from the operator's config
-        res.read()
 
 
 # -- weekly schedule (optional) ----------------------------------------------------------------------
@@ -165,9 +130,9 @@ def start_scheduler(settings: Settings, runner: Runner, stop: threading.Event) -
     parse_weekly(settings.weekly_at)
 
     def loop() -> None:
-        tz = ZoneInfo(settings.timezone)
         while not stop.is_set():
             try:
+                tz = ZoneInfo(settings.timezone)  # in the try: a bad zone is logged and retried, not fatal
                 due = next_weekly(settings.weekly_at, datetime.now(tz))
                 log.info("next scheduled run: %s", due.isoformat())
                 while not stop.is_set() and datetime.now(tz) < due:
@@ -193,6 +158,7 @@ def _same(given: bytes, expected: str) -> bool:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
+    check_timezone(settings.timezone)  # like the two checks below: a bad setting stops the server at startup
     if settings.notify_url and not re.match(r"^https?://", settings.notify_url, re.IGNORECASE):
         raise ValueError(f"ABAD_NOTIFY_URL must start with https:// (got {settings.notify_url[:40]!r})")
     if settings.weekly_at:
@@ -208,7 +174,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         stop.set()
 
-    app = FastAPI(title="ABAD 자막2 deck builder", version=__version__, lifespan=lifespan)
+    # No /docs, /redoc or /openapi.json: they would be the only pages served without the token.
+    app = FastAPI(title="ABAD 자막2 deck builder", version=__version__, lifespan=lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.runner = runner
 
@@ -301,8 +269,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 def _recover_interrupted(settings: Settings) -> None:
     """A run left 'running' by a restarted container can't finish: mark it failed."""
     for run_dir in settings.runs_dir.iterdir() if settings.runs_dir.exists() else []:
-        if run_dir.is_dir() and read_status(run_dir).get("status") in ("running", "queued"):
-            write_status(run_dir, status="failed", error="interrupted (the server restarted)")
+        status = read_status(run_dir) if run_dir.is_dir() else {}
+        if status.get("status") in ("running", "queued"):
+            error = "interrupted (the server restarted)"
+            write_status(run_dir, status="failed", error=error,
+                         summary=failed_line(status.get("service_date") or "?", error))
 
 
 def _list_runs(settings: Settings) -> list[dict[str, Any]]:
@@ -331,6 +302,7 @@ def _run_view(settings: Settings, run_dir: Path, full: bool = False) -> dict[str
     prefix = f"{settings.public_base_url}/runs/{run_id}" if settings.public_base_url else f"/runs/{run_id}"
     if view["deck"]:
         view["deck_url"] = f"{prefix}/deck?key={key}"
+    if (run_dir / "report.md").exists():  # a failed run has a report (with the error) but no deck
         view["report_url"] = f"{prefix}/report.md?key={key}"
     if full:
         report = run_dir / "report.json"

@@ -1,6 +1,7 @@
 """The HTTP API: auth, starting runs, one run at a time, downloads, the weekly schedule."""
 
 import functools
+import json
 import threading
 import time
 from datetime import datetime
@@ -11,6 +12,7 @@ import pytest
 from conftest import fake_fetch
 from fastapi.testclient import TestClient
 
+import abad.notify as notifications
 import abad.server as server
 from abad.pipeline import new_run, read_status, run_pipeline, write_status
 from abad.server import create_app, next_weekly, parse_weekly
@@ -54,6 +56,7 @@ def test_run_and_download(api):
     run_id = res.json()["run_id"]
     view = wait_done(api, run_id)
     assert view["status"] == "warnings" and view["deck"] == "300303_자막2.pptx"
+    assert view["deck_url"] and view["report_url"]
     assert view["report"]["slide_count"] > 20
     assert "service.json" in view["files"] and "status.json" not in view["files"]
 
@@ -164,7 +167,7 @@ def test_a_notification_that_cannot_be_sent_does_not_fail_the_run(api, settings,
         raise OSError("connection refused")
 
     settings.notify_url = "https://hooks.example.org/abad"
-    monkeypatch.setattr(server.urllib.request, "urlopen", broken)
+    monkeypatch.setattr(notifications.urllib.request, "urlopen", broken)
     res = api.post("/runs", headers=AUTH, json={"date": "2030-03-03", "ai": False, "render": False})
     view = wait_done(api, res.json()["run_id"])
     assert view["status"] == "warnings" and view["deck"]
@@ -217,3 +220,112 @@ def test_serve_listens_on_abad_port(settings, monkeypatch, env, port):
     else:
         assert code == 0 and seen == {"host": "0.0.0.0", "port": port}
         assert main(["serve", "--port", "8001"]) == 0 and seen["port"] == 8001  # an explicit --port still wins
+
+
+# -- operations review ------------------------------------------------------------------------------
+def test_api_docs_are_not_served(api):
+    """FastAPI's generated docs would be the only pages served without the token."""
+    for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        assert api.get(path).status_code == 404
+        assert api.get(path, headers=AUTH).status_code == 404
+
+
+@pytest.mark.parametrize("zone", ["KST", "Asia/Nowhere", "", "/etc/localtime"])
+def test_a_bad_time_zone_is_refused_at_startup(settings, zone):
+    settings.timezone = zone
+    with pytest.raises(ValueError, match="ABAD_TZ must be an IANA time zone such as Asia/Seoul"):
+        create_app(settings)
+
+
+def test_the_schedule_survives_a_bad_time_zone(settings, caplog):
+    settings.weekly_at = "SAT 21:00"
+    settings.timezone = "KST"  # create_app refuses it; the scheduler thread must not die on it either
+    stop = threading.Event()
+    before = set(threading.enumerate())
+    server.start_scheduler(settings, server.Runner(settings), stop)
+    thread = next(t for t in set(threading.enumerate()) - before if t.name == "weekly-scheduler")
+    deadline = time.monotonic() + 10
+    while "scheduled run failed to start" not in caplog.text and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert "scheduled run failed to start" in caplog.text
+    assert thread.is_alive()  # waiting to try again
+    stop.set()
+    thread.join(10)
+    assert not thread.is_alive()
+
+
+def _capture_notifications(monkeypatch) -> list[str]:
+    texts: list[str] = []
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"ok"
+
+    def urlopen(req, timeout):
+        texts.append(json.loads(req.data.decode("utf-8"))["text"])
+        return Answer()
+
+    monkeypatch.setattr(notifications.urllib.request, "urlopen", urlopen)
+    return texts
+
+
+def _wait_for(items, timeout=10):
+    deadline = time.monotonic() + timeout
+    while not items and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert items
+    return items
+
+
+def test_a_finished_run_notifies_with_its_deck_and_report_links(api, settings, monkeypatch):
+    settings.public_base_url = "https://abad.example.org"
+    settings.notify_url = "https://hooks.example.org/abad"
+    texts = _capture_notifications(monkeypatch)
+    res = api.post("/runs", headers=AUTH, json={"date": "2030-03-03", "ai": False, "render": False})
+    view = wait_done(api, res.json()["run_id"])
+    text = _wait_for(texts)[0]
+    assert text.splitlines()[0] == view["summary"]
+    assert f"Deck: {view['deck_url']}" in text and f"Report: {view['report_url']}" in text
+    assert view["deck_url"].startswith("https://abad.example.org/runs/")
+
+
+def test_a_failed_run_links_its_report_and_says_why(settings, monkeypatch):
+    settings.api_token = TOKEN
+    settings.public_base_url = "https://abad.example.org"
+    settings.notify_url = "https://hooks.example.org/abad"
+
+    def broken(service_date, settings_, run_dir):
+        raise RuntimeError("Notion is down")
+
+    monkeypatch.setattr(server, "run_pipeline", functools.partial(run_pipeline, fetch=broken))
+    texts = _capture_notifications(monkeypatch)
+    with TestClient(create_app(settings)) as client:
+        res = client.post("/runs", headers=AUTH, json={"date": "2030-03-03", "ai": False, "render": False})
+        view = wait_done(client, res.json()["run_id"])
+        assert view["status"] == "failed" and view["deck"] == ""
+        assert view["summary"] == "2030-03-03 자막2: failed — RuntimeError: Notion is down"
+        assert "deck_url" not in view and view["report_url"].startswith("https://abad.example.org/runs/")
+        report = urlsplit(view["report_url"])
+        res = client.get(f"{report.path}?{report.query}")  # the download key works without the token
+        assert res.status_code == 200 and "Notion is down" in res.text
+        listed = client.get("/runs", headers=AUTH).json()[0]
+        assert "report_url" in listed and "deck_url" not in listed
+    text = _wait_for(texts)[0]
+    assert text.splitlines()[0] == view["summary"]
+    assert f"Report: {view['report_url']}" in text and "Deck:" not in text
+
+
+def test_an_interrupted_run_says_why_in_its_summary(settings):
+    from datetime import date
+
+    run_id, run_dir = new_run(settings, date(2030, 3, 3))
+    write_status(run_dir, run_id=run_id, service_date="2030-03-03", status="queued")
+    with TestClient(create_app(settings)):
+        pass
+    assert read_status(run_dir)["summary"] == "2030-03-03 자막2: failed — interrupted (the server restarted)"

@@ -6,6 +6,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = PACKAGE_DIR / "assets"
@@ -21,6 +22,15 @@ def notion_page_id(value: str) -> str:
         return ""
     raw = (m.group(1) or m.group(2)).replace("-", "").lower()
     return f"{raw[:8]}-{raw[8:12]}-{raw[12:16]}-{raw[16:20]}-{raw[20:]}"
+
+
+def check_timezone(name: str) -> str:
+    """name, if it is a time zone this system knows; otherwise a ValueError saying what ABAD_TZ needs."""
+    try:
+        ZoneInfo(name)
+    except (KeyError, ValueError, OSError) as exc:  # an unknown zone raises ZoneInfoNotFoundError, a KeyError
+        raise ValueError(f"ABAD_TZ must be an IANA time zone such as Asia/Seoul (got {name[:40]!r})") from exc
+    return name
 
 
 def _env(name: str, default: str = "") -> str:
@@ -52,7 +62,8 @@ class Settings:
     # Names shown on the theme / closing image slides (the images themselves: ABAD_ASSETS_DIR).
     theme_name: str = field(default_factory=lambda: _env("ABAD_THEME_NAME", "올해의 주제 | BETTER THAN NOW"))
     closing_name: str = field(default_factory=lambda: _env("ABAD_CLOSING_NAME", "물 이외 모든 음료 반입금지"))
-    # AI (sheet-music reading). Without a key the deck is still built, with lyrics only.
+    # AI: reads the sheet music, and shortens a 광고 title the rules can't fit. Without a key the deck
+    # is still built, with lyrics only.
     ai_enabled: bool = field(default_factory=lambda: _env_bool("ABAD_AI", True))
     model: str = field(default_factory=lambda: _env("ABAD_MODEL", "claude-opus-5-5"))
     effort: str = field(default_factory=lambda: _env("ABAD_EFFORT", "high"))

@@ -3,13 +3,19 @@ from datetime import date
 import pytest
 from conftest import make_service
 
-from abad.config import notion_page_id
+from abad.config import check_timezone, notion_page_id
 from abad.dates import parse_service_date, upcoming_sunday
 from abad.deck.plan import source_note
 from abad.model import Cue
 from abad.notion.reader import check_cue_songs, cue_song_titles
 from abad.notion.records import RecordMap, mentioned_page_ids, plain_text
-from abad.report import Report, is_missing, other_jamak2_items, to_markdown
+from abad.report import (
+    Report,
+    is_missing,
+    other_jamak2_items,
+    summary_line,
+    to_markdown,
+)
 
 PAGE = "0123456789abcdef0123456789abcdef"
 DASHED = "01234567-89ab-cdef-0123-456789abcdef"
@@ -111,3 +117,26 @@ def test_source_note_uses_the_bare_hub_link(tmp_path):
     svc = make_service(tmp_path, ads=False)
     svc.hub_url = " https://www.notion.so/example/Page-0123456789abcdef0123456789abcdef?source=copy_link#top "
     assert source_note(svc).endswith("\nhttps://www.notion.so/example/Page-0123456789abcdef0123456789abcdef")
+
+
+@pytest.mark.parametrize("zone", ["Asia/Seoul", "UTC", "Etc/GMT-9"])
+def test_known_time_zones_pass(zone):
+    assert check_timezone(zone) == zone
+
+
+@pytest.mark.parametrize("zone", ["KST", "asia/seoul", "Asia", "", "../etc/passwd", "zone.tab"])
+def test_unknown_time_zones_get_a_clear_error(zone):
+    with pytest.raises(ValueError, match="ABAD_TZ must be an IANA time zone such as Asia/Seoul"):
+        check_timezone(zone)
+
+
+def test_the_summary_of_a_failed_run_says_why():
+    rep = Report(run_id="r", service_date="2030-03-03", status="failed",
+                 error="NotionError: 허브 페이지를 열 수 없습니다\nTraceback …")
+    assert summary_line(rep) == "2030-03-03 자막2: failed — NotionError: 허브 페이지를 열 수 없습니다"
+    rep.error = "X" * 400
+    assert summary_line(rep).endswith("X" * 299 + "…")
+    rep.error = ""
+    assert summary_line(rep) == "2030-03-03 자막2: failed — see the report"
+    ok = Report(run_id="r", service_date="2030-03-03", status="ok", slide_count=3)
+    assert summary_line(ok) == "2030-03-03 자막2: ok · 3 slides · no songs"

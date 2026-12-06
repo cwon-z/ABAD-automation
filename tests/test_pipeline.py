@@ -31,6 +31,11 @@ def test_run_without_ai(settings):
     assert [i["cue"] for i in rep["other_jamak2"]] == ["예배 전 기도", "영상"]
     assert rep["other_jamak2"][1]["content"] == "공동체 소개 영상 (40초)"
     assert any(LONG_TITLE in w for w in rep["warnings"])  # no AI: the long 광고 title is left to a person
+    # the Interlude slide guessed from a double blank line is a warning to check, not a missing item
+    interlude = ("새벽을 여는 노래: 4번째 단락 「넓은 들판 위로 바람 불어올 때」 앞에 Interlude 슬라이드를 넣었습니다 "
+                 "(가사의 빈 줄 두 개). 마디 수를 확인해 주세요.")
+    assert interlude in rep["warnings"] and not any("Interlude" in m for m in rep["missing"])
+    assert [sum("Interlude 슬라이드" in w for w in s["warnings"]) for s in rep["songs"]] == [1, 0, 0]
     assert "AI disabled" in rep["ai"]["note"]
     status = read_status(result.run_dir)
     assert status["status"] == "warnings" and status["deck"] == result.deck_path.name and status["download_key"]
@@ -104,7 +109,9 @@ def test_a_failing_fetch_still_writes_a_report(settings):
     assert result.status == "failed" and "Notion is down" in result.error
     assert read_status(result.run_dir)["status"] == "failed"
     assert "Notion is down" in (result.run_dir / "report.md").read_text(encoding="utf-8")
-    assert "failed" in summary_line(result.report)
+    # the summary (status, notifications, trigger.sh) says why, not "0 slides · no songs"
+    assert summary_line(result.report) == "2030-03-03 자막2: failed — RuntimeError: Notion is down"
+    assert result.summary == read_status(result.run_dir)["summary"] == summary_line(result.report)
 
 
 def test_old_runs_are_pruned(settings):

@@ -226,3 +226,20 @@ def test_one_bad_attachment_does_not_stop_the_card(tmp_path):
     assert card.songs[0].images[0].status.startswith("failed")
     assert card.songs[1].images[0].status == "downloaded"
     assert any("다운로드 실패" in i for i in svc.issues)
+
+
+def test_a_cue_sheet_without_its_song_rows_says_so(tmp_path, monkeypatch):
+    """After a service the team may clear the 큐시트 for the next week: the error says the rows are missing."""
+    from datetime import date
+
+    from abad.config import Settings
+    from abad.model import Cue
+    from abad.notion import reader
+
+    monkeypatch.setattr(reader, "_load_cues", lambda client, hub, hub_id: [Cue(id="c1", title="BGM")])
+    settings = Settings(hub_url="https://www.notion.so/" + CARD.replace("-", ""), music_db_url="")
+    with pytest.raises(NotionError, match="'경배와 찬양' 줄이 없습니다 \\(지금 큐시트는 1줄\\)"):
+        reader.fetch_service(date(2030, 3, 3), settings, tmp_path, client=FakeNotion({}))
+    monkeypatch.setattr(reader, "_load_cues", lambda client, hub, hub_id: [Cue(id="c1", title="경배와 찬양")])
+    with pytest.raises(NotionError, match="DB가 연결되어 있지 않습니다"):
+        reader.fetch_service(date(2030, 3, 3), settings, tmp_path, client=FakeNotion({}))

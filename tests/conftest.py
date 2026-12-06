@@ -105,23 +105,49 @@ def _sheet(size: tuple[int, int]) -> Image.Image:
     return im
 
 
-def _qr(size: int) -> Image.Image:
-    rng = random.Random(7)
-    cells = 33
+def qr_image(size: int = 330, seed: int = 7, modules: int = 25, quiet: int = 4,
+             dark: tuple[int, int, int] = (0, 0, 0)) -> Image.Image:
+    """A QR-code-like symbol: a finder pattern in three corners, timing patterns and random data
+    modules, in a white margin `quiet` modules wide. Not a readable code, but drawn like one."""
+    rng = random.Random(seed)
+    n = modules
+    cells = [[rng.random() < 0.5 for _ in range(n)] for _ in range(n)]
+    for r0, c0 in ((0, 0), (0, n - 7), (n - 7, 0)):  # 7 × 7 finder patterns, each in a light border
+        for r in range(max(r0 - 1, 0), min(r0 + 8, n)):
+            for c in range(max(c0 - 1, 0), min(c0 + 8, n)):
+                cells[r][c] = max(abs(r - r0 - 3), abs(c - c0 - 3)) in (0, 1, 3)
+    for k in range(8, n - 8):
+        cells[6][k] = cells[k][6] = k % 2 == 0
     im = Image.new("RGB", (size, size), "white")
     draw = ImageDraw.Draw(im)
-    cell = size / cells
-    for r in range(cells):
-        for c in range(cells):
-            if rng.random() < 0.5:
-                draw.rectangle([c * cell, r * cell, (c + 1) * cell - 1, (r + 1) * cell - 1], fill="black")
+    step = size / (n + 2 * quiet)
+    for r in range(n):
+        for c in range(n):
+            if cells[r][c]:
+                x, y = (c + quiet) * step, (r + quiet) * step
+                draw.rectangle([x, y, x + step - 1, y + step - 1], fill=dark)
     return im
+
+
+def poster_image(size: tuple[int, int], seed: int = 1) -> Image.Image:
+    """A colourful poster: a coloured ground with shapes and a dark band of "text"."""
+    rng = random.Random(seed)
+    w, h = size
+    im = Image.new("RGB", size, (rng.randrange(20, 80), rng.randrange(60, 140), rng.randrange(140, 220)))
+    draw = ImageDraw.Draw(im)
+    for _ in range(6):
+        x, y, r = rng.randrange(w), rng.randrange(h), rng.randrange(min(w, h) // 10, min(w, h) // 3)
+        draw.ellipse([x - r, y - r, x + r, y + r], fill=(rng.randrange(200, 256), rng.randrange(120, 220), 40))
+    draw.rectangle([w // 10, h * 7 // 10, w * 9 // 10, h * 8 // 10], fill=(250, 250, 250))
+    return im
+
+
+def _qr(size: int) -> Image.Image:
+    return qr_image(size)
 
 
 def _poster(size: tuple[int, int]) -> Image.Image:
-    im = Image.new("RGB", size, (30, 90, 160))
-    ImageDraw.Draw(im).ellipse([size[0] // 4, size[1] // 4, size[0] * 3 // 4, size[1] * 3 // 4], fill=(240, 200, 60))
-    return im
+    return poster_image(size)
 
 
 def make_attachment(run_dir: Path, name: str, image: Image.Image, caption: str = "") -> Attachment:

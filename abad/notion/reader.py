@@ -73,6 +73,11 @@ def fetch_service(
     music_db = _db_page(worship_cue) or _db_page(prayer_cue) or notion_page_id(settings.music_db_url)
     ads_db = _db_page(ads_cue) or notion_page_id(settings.ads_db_url)
     if not music_db:
+        if worship_cue is None and prayer_cue is None:  # e.g. a 큐시트 cleared for the next week
+            raise NotionError(
+                f"큐시트에 '경배와 찬양' 줄이 없습니다 (지금 큐시트는 {len(svc.cues)}줄). 이번 주 큐시트가 채워진 뒤 "
+                "다시 실행해 주세요 (or set ABAD_MUSIC_DB_URL)"
+            )
         raise NotionError("큐시트의 '경배와 찬양' 줄에 DB가 연결되어 있지 않습니다 (or set ABAD_MUSIC_DB_URL)")
     music_cards = _find_cards(
         client,

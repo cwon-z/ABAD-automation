@@ -26,6 +26,7 @@ class Report:
     songs: list[dict[str, Any]] = field(default_factory=list)
     repeats_added: list[str] = field(default_factory=list)
     shortened_titles: list[dict[str, str]] = field(default_factory=list)
+    ads_notes: list[str] = field(default_factory=list)  # notes to the media team on the 광고 card, followed
     missing: list[str] = field(default_factory=list)
     other_jamak2: list[dict[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -91,6 +92,7 @@ def build_report(
         rep.warnings.extend(f"{sp.song.title}: {w}" for w in arr.warnings + arr.repairs)
     if ads is not None:
         rep.shortened_titles = [{"original": a, "shortened": b} for a, b in ads.shortened_titles]
+        rep.ads_notes = list(ads.notes)
         for layout in ads.slides:
             if isinstance(layout, AdImageLayout):
                 rep.ads.append({"title": layout.title, "image": layout.image.name if layout.image else ""})
@@ -145,6 +147,7 @@ def to_markdown(rep: Report) -> str:
     out += ["", "## Repeats added", "", _bullets(rep.repeats_added)]
     out += ["", "## Shortened 광고 titles", "",
             _bullets([f"{t['original']} → {t['shortened']}" for t in rep.shortened_titles])]
+    out += ["", "## Notes on the 광고 card (followed, not shown)", "", _bullets(rep.ads_notes)]
     out += ["", "## Missing lyrics, images or QR codes", "", _bullets(rep.missing)]
     out += ["", "## Other [자막2] items in the 큐시트", ""]
     if rep.other_jamak2:
@@ -175,7 +178,18 @@ def to_markdown(rep: Report) -> str:
     return "\n".join(out) + "\n"
 
 
+def failed_line(service_date: str, error: str) -> str:
+    """The summary of a run that failed: its date and the first line of the error."""
+    lines = error.strip().splitlines()
+    reason = lines[0].strip() if lines else "see the report"
+    if len(reason) > 300:
+        reason = reason[:299] + "…"
+    return f"{service_date} 자막2: failed — {reason}"
+
+
 def summary_line(rep: Report) -> str:
+    if rep.status == "failed":  # a failed run has no slides or songs to list; say why it failed
+        return failed_line(rep.service_date, rep.error)
     songs = ", ".join(f"{s['title']} ({s['musical_key'] or '?'})" for s in rep.songs) or "no songs"
     bits = [f"{rep.service_date} 자막2: {rep.status}", f"{rep.slide_count} slides", songs]
     if rep.missing:
@@ -185,5 +199,5 @@ def summary_line(rep: Report) -> str:
     return " · ".join(bits)
 
 
-__all__ = ["Report", "build_report", "other_jamak2_items", "summary_line", "to_markdown"]
+__all__ = ["Report", "build_report", "failed_line", "other_jamak2_items", "summary_line", "to_markdown"]
 

@@ -4,10 +4,15 @@ services:
     build: .
     image: abad-deck-builder:latest
     env_file: .env
+    environment:
+      # The port `serve` and the health check use, the same value as the ports line below even when
+      # ABAD_PORT comes from the shell rather than .env.
+      ABAD_PORT: "${ABAD_PORT:-8000}"
     ports:
-      # host:container. The container side is ABAD_PORT (8000 unless .env sets it).
-      # Put "127.0.0.1:8000:8000" here instead when a reverse proxy (Caddy, nginx, a tunnel) sits in front.
-      - "8000:8000"
+      # host:container, both ABAD_PORT (8000 unless .env sets it; compose reads .env for this line too).
+      # With a reverse proxy (Caddy, nginx, a tunnel) in front, publish on localhost only instead:
+      #   - "127.0.0.1:${ABAD_PORT:-8000}:${ABAD_PORT:-8000}"
+      - "${ABAD_PORT:-8000}:${ABAD_PORT:-8000}"
     volumes:
       - abad-data:/data
       # Optional, read-only:
