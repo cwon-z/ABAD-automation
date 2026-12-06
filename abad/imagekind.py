@@ -2,8 +2,8 @@
 
 A QR code has a finder pattern in three corners: a dark square ring, a light ring and a dark centre,
 which a straight line through it crosses as dark, light, dark, light, dark in widths 1:1:3:1:1. A poster
-or photo is mostly colour. Everything here is plain Pillow and takes well under a tenth of a second per
-picture.
+or photo is mostly colour. Everything here is plain Pillow: a few hundredths of a second for a typical
+picture, and under a second even for a 24-megapixel PNG, whose decoding takes most of that time.
 """
 
 from __future__ import annotations
@@ -53,6 +53,9 @@ def colour_share(rgb: Image.Image) -> float:
 
 
 MIN_SPAN = 0.4  # the code of a QR code picture spans at least this share of the picture's shorter side
+FRAME_SPAN = 0.55  # on a coloured frame, the code (the darkest pixels) spans this share of the picture
+BOX_SPAN = 0.5  # in a white box on a coloured card, the code spans this share of the box's shorter side,
+BOX_LEAST = 0.35  # MIN_SPAN of the box's longer side, and this share of the whole picture's shorter side
 
 
 def has_finder_patterns(gray: Image.Image) -> bool:
@@ -61,7 +64,9 @@ def has_finder_patterns(gray: Image.Image) -> bool:
 
     A square picture is tried twice more, for a code on a coloured frame or card: with the darkest pixels
     alone (the frame counts as light), and inside the largest light region (the code's quiet zone) when
-    that region is at least half the picture."""
+    that region is at least half the picture. There the code must fill most of that region and still be a
+    good part of the picture (BOX_SPAN, BOX_LEAST), so a poster whose white panel holds its details and a
+    sign-up code stays a poster."""
     hist = gray.histogram()
     threshold = _otsu(hist)
     if _finders_below(gray, threshold):
@@ -69,7 +74,7 @@ def has_finder_patterns(gray: Image.Image) -> bool:
     if abs(gray.width - gray.height) > 0.04 * max(gray.size):
         return False
     darker = _otsu(hist[:threshold] + [0] * (256 - threshold))  # the dark class split again
-    if darker < threshold and _finders_below(gray, darker, span=0.55):  # a frame round a code, not a poster
+    if darker < threshold and _finders_below(gray, darker, span=FRAME_SPAN):  # a frame round a code, not a poster
         return True
     box = _largest_light_box(gray, threshold)
     if box is None or box == (0, 0, gray.width, gray.height):
@@ -77,7 +82,8 @@ def has_finder_patterns(gray: Image.Image) -> bool:
     if min(box[2] - box[0], box[3] - box[1]) < 0.5 * min(gray.size):
         return False
     crop = gray.crop(box)
-    return _finders_below(crop, _otsu(crop.histogram()))
+    least = BOX_LEAST * min(gray.size)
+    return _finders_below(crop, _otsu(crop.histogram()), span=BOX_SPAN, fill=True, least=least)
 
 
 def _largest_light_box(gray: Image.Image, threshold: int, side: int = 128) -> tuple[int, int, int, int] | None:
@@ -118,18 +124,29 @@ def _largest_light_box(gray: Image.Image, threshold: int, side: int = 128) -> tu
     return (region[0] + inner[0], region[1] + inner[1], region[0] + inner[2], region[1] + inner[3])
 
 
-def _finders_below(gray: Image.Image, threshold: int, span: float = MIN_SPAN) -> bool:
+def _finders_below(gray: Image.Image, threshold: int, span: float = MIN_SPAN, fill: bool = False,
+                   least: float = 0.0) -> bool:
+    """Whether the pixels darker than `threshold` hold a QR code spanning at least `span` of the picture's
+    shorter side, and at least `least` pixels. With `fill` the picture is the code's light box, so the code
+    must also span MIN_SPAN of its longer side: a sign-up sheet with a heading over its code passes, a
+    half-page panel of details with a code under them does not."""
     dark = gray.point(lambda v: 255 if v < threshold else 0)  # dark pixels become 255
     box = dark.getbbox()
     if box is None:
         return False
-    x0, y0, x1, y1 = box
-    if min(x1 - x0, y1 - y0) < max(21, span * min(gray.size)):  # too small for a QR code picture
+    need_w = need_h = max(21, least, span * min(gray.size))
+    if fill:
+        need_w, need_h = max(need_w, MIN_SPAN * gray.width), max(need_h, MIN_SPAN * gray.height)
+
+    def big(b: tuple[int, int, int, int]) -> bool:
+        return b[2] - b[0] >= need_w and b[3] - b[1] >= need_h
+
+    if not big(box):  # too small for a QR code picture
         return False
     data = dark.tobytes()
     boxes = [box]
     main = _main_block(data, dark.width, box, max(3, dark.height // 50))
-    if main != box and min(main[2] - main[0], main[3] - main[1]) >= max(21, span * min(gray.size)):
+    if main != box and big(main):
         boxes.append(main)  # a heading, caption or status bar beside the code moves the corners
     for b in boxes:
         if sum(1 for corner in ("tl", "tr", "bl") if _finder_at(data, dark.width, dark.height, b, corner)) >= 2:

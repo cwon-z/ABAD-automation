@@ -193,3 +193,42 @@ def test_a_phone_screenshot_of_a_qr_code_is_recognised(tmp_path):
     screen.paste(qr_image(800, seed=17, quiet=2), (185, 800))
     _letters(draw, 60, 1800, 1000, 48, (90, 90, 90), width=40)  # "scan with the camera"
     assert picture_kind(_saved(tmp_path, screen)) == "qr"
+
+
+# -- a sign-up code in a square poster's white details panel ---------------------------------------------
+def _panel_poster(ground, panel, code, at, lines, title_right=520):
+    """A square poster: a title on its coloured part, and a white panel holding lines of details and a code."""
+    poster = Image.new("RGB", (1080, 1080), ground)
+    draw = ImageDraw.Draw(poster)
+    _letters(draw, 40, 60, title_right, 100, "white")
+    x0, y0, x1, y1 = panel
+    draw.rectangle(panel, fill="white")
+    for k in range(lines):
+        top = y0 + 40 + 60 * k
+        right = x1 - 40 if top + 34 < at[1] - 20 else at[0] - 30  # lines beside the code stop short of it
+        _letters(draw, x0 + 40, top, right, 34, (30, 30, 30), width=50)
+    poster.paste(qr_image(code, seed=21, quiet=1), at)
+    return poster
+
+
+@pytest.mark.parametrize("ground,panel,code,at,lines", [
+    ((0, 90, 160), (540, 0, 1080, 1080), 356, (684, 684), 4),  # a white right half, the code under the lines
+    ((0, 128, 128), (40, 520, 1040, 1060), 356, (644, 664), 4),  # a white lower half, the code at its right
+    ((200, 30, 30), (86, 216, 994, 1026), 378, (586, 618), 5),  # a white panel under the title
+    ((40, 40, 40), (86, 216, 994, 1026), 378, (586, 618), 5),  # the same on a dark grey poster
+])
+def test_a_square_poster_whose_white_panel_holds_details_and_a_code_stays_a_poster(tmp_path, ground, panel, code,
+                                                                                   at, lines):
+    """The panel is not the code's quiet zone: the code fills only part of it, beside or under the details."""
+    assert picture_kind(_saved(tmp_path, _panel_poster(ground, panel, code, at, lines))) != "qr"
+
+
+@pytest.mark.parametrize("ground", [(0, 128, 128), (200, 30, 30), (20, 30, 90)])
+def test_a_qr_code_in_a_white_box_with_a_line_under_it_is_recognised(tmp_path, ground):
+    card = Image.new("RGB", (1080, 1080), ground)
+    draw = ImageDraw.Draw(card)
+    _letters(draw, 140, 60, 960, 90, "white", gap=40, width=95)  # the card's title
+    draw.rectangle([210, 190, 870, 960], fill="white")
+    card.paste(qr_image(600, seed=22, quiet=2), (240, 210))
+    _letters(draw, 300, 860, 800, 50, (30, 30, 30), width=50)  # "scan to sign up" under the code, in the box
+    assert picture_kind(_saved(tmp_path, card)) == "qr"
