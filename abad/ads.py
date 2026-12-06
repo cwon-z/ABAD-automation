@@ -124,6 +124,7 @@ class AdItem:
     paras: list[AdPara] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)  # the notes (and words to the team) taken out, as written
     note_issues: list[str] = field(default_factory=list)
+    text_issues: list[str] = field(default_factory=list)  # about its text: not reported when it is shown as a picture
 
 
 @dataclass
@@ -205,12 +206,17 @@ def _build_paras(item: AdItem) -> None:
             context = line
     if item.notes or any(n.kinds for n in found):  # "포스터 첨부했습니다", "QR코드는 맨 아래에 있어요": to the team
         found = [n if n.kinds else without_team_talk(line) for n, line in zip(found, lines)]
+    # the notes that say not to show something, or ask for something, without saying what (the title's first)
+    unsaid: dict[str, list[str]] = {k: list(item.notes) if k in item.wants else [] for k in ("refused", "unclear")}
     kept: list[str] = []
     for n in found:
         item.wants |= n.kinds
         item.notes.extend(n.removed)
+        for kind, said in unsaid.items():
+            if kind in n.kinds:
+                said.extend(n.removed)
         if n.partial:
-            item.note_issues.append(f"광고 '{item.title}': '{n.text}' 뒤의 운영 메모를 뺐습니다. "
+            item.text_issues.append(f"광고 '{item.title}': '{n.text}' 뒤의 운영 메모를 뺐습니다. "
                                     "문장이 자연스러운지 확인해 주세요.")
         if n.removed and not n.text.strip():
             continue  # the whole line was a note
@@ -219,10 +225,11 @@ def _build_paras(item: AdItem) -> None:
     item.image_request = "image" in item.wants and not item.wants & {"text", "no-image"}
     item.no_qr = "no-qr" in item.wants
     item.qr_request = "qr" in item.wants and not item.no_qr
-    if "refused" in item.wants:
-        said = " / ".join(f"'{n}'" for n in item.notes)
-        item.note_issues.append(f"광고 '{item.title}': 메모 {said} 는 슬라이드에서 뺐지만, 무엇을 띄우지 말라는 것인지 "
-                                "몰라 광고는 평소대로 넣었습니다. 확인해 주세요.")
+    for kind, what in (("refused", "무엇을 띄우지 말라는 것인지"), ("unclear", "무엇을 띄우라는 것인지")):
+        if kind in item.wants:
+            said = " / ".join(f"'{n}'" for n in (unsaid[kind] or item.notes))
+            item.note_issues.append(f"광고 '{item.title}': 메모 {said} 는 슬라이드에서 뺐지만, {what} 몰라 광고는 "
+                                    "평소대로 넣었습니다. 확인해 주세요.")
     paras: list[AdPara] = []
     prose: list[str] = []
     last_list: AdPara | None = None
@@ -1094,6 +1101,8 @@ def build_ads(
     qr_by_item, img_by_item, img_issues = assign_images(items, images, base_dir)
     for item in items:
         result.issues.extend(item.note_issues)
+        if item.index not in img_by_item:  # shown as its picture: its text is not on the slide
+            result.issues.extend(item.text_issues)
     result.issues.extend(img_issues)
     titles: dict[str, str] = {}
     for item in items:

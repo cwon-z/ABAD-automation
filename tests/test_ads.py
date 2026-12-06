@@ -783,3 +783,63 @@ def test_a_picture_path_outside_the_run_directory_is_not_read(tmp_path):
     assert image_kind(att, run_dir) == "square"
     att.path = str(outside)
     assert image_kind(att, run_dir) == "square"
+
+
+# -- the fourth review: notes on whole cards -----------------------------------------------------------------------
+def test_a_note_not_to_show_something_unnamed_is_reported_in_its_own_words():
+    code = "● 성탄 축제\n12월 24일 저녁 7시에 성탄 축제가 열립니다.\n(이번 주는 안 띄워도 돼요)\n포스터 첨부했습니다."
+    res = build_ads(code, [])
+    assert _layout(res) == [("TXT", "성탄 축제", None)]
+    assert res.slides[0].paragraphs == [["12월 24일 저녁 7시에 성탄 축제가 열립니다."]]
+    # the words to the team about the attachment are gone too, but the report quotes only the refusal
+    assert res.issues == ["광고 '성탄 축제': 메모 '(이번 주는 안 띄워도 돼요)' 는 슬라이드에서 뺐지만, 무엇을 띄우지 말라는 "
+                          "것인지 몰라 광고는 평소대로 넣었습니다. 확인해 주세요."]
+
+
+def test_a_request_naming_nothing_is_taken_out_and_reported():
+    res = build_ads("● 성탄 축제\n12월 24일 저녁 7시에 성탄 축제가 열립니다.\n이거 띄워 주세요", [])
+    assert res.slides[0].paragraphs == [["12월 24일 저녁 7시에 성탄 축제가 열립니다."]]
+    assert res.issues == ["광고 '성탄 축제': 메모 '이거 띄워 주세요' 는 슬라이드에서 뺐지만, 무엇을 띄우라는 것인지 몰라 "
+                          "광고는 평소대로 넣었습니다. 확인해 주세요."]
+
+
+def test_a_sentence_cut_by_a_note_is_reported_only_when_its_words_are_shown():
+    poster = build_ads("● 성탄 발표회\n12월 20일까지 신청해 주시고 포스터 띄워 주세요",
+                       [_img("poster.png", 1080, 1350, "성탄 발표회")])
+    assert _layout(poster) == [("IMG", "성탄 발표회", "poster.png")] and poster.issues == []
+    qr = build_ads("● 성탄 발표회\n12월 20일까지 신청해 주시고 QR 띄워 주세요",
+                   [_img("qr.png", 600, 600, "성탄 발표회 신청")])
+    assert _layout(qr) == [("TXT", "성탄 발표회", "qr.png")]
+    assert qr.issues == ["광고 '성탄 발표회': '12월 20일까지 신청해 주시고' 뒤의 운영 메모를 뺐습니다. "
+                         "문장이 자연스러운지 확인해 주세요."]
+
+
+def test_the_value_on_a_detail_line_stays_when_a_note_follows_it():
+    code = ("● 겨울 수련회\n1월 15일(금)부터 2박 3일간 양평 수양관에서 열립니다.\n- 회비: 8만 원\n"
+            "- 신청 마감: 12월 20일 QR코드 띄워 주세요")
+    res = build_ads(code, [_img("qr.png", 600, 600, "수련회 신청")])
+    assert _layout(res) == [("TXT", "겨울 수련회", "qr.png")]
+    assert res.slides[0].paragraphs[-2:] == [["- 회비: 8만 원"], ["- 신청 마감: 12월 20일"]]
+    assert res.issues == []
+
+
+def test_a_title_with_numbers_in_it_still_gets_its_qr():
+    res = build_ads("● 1:1 제자 양육 신청 QR 띄워 주세요\n1월 10일까지 신청해 주세요.",
+                    [_img("qr.png", 600, 600, "제자 양육 신청")])
+    assert _layout(res) == [("TXT", "1:1 제자 양육 신청", "qr.png")]
+    assert res.issues == []
+
+
+def test_what_a_note_shows_instead_of_is_left_out():
+    code = "● 겨울 수련회\n1월 10일까지 아래 QR코드로 신청해 주세요.\n포스터 말고, QR코드만 띄워 주세요"
+    res = build_ads(code, [_img("poster.png", 1080, 1350, "겨울 수련회 포스터"), _img("qr.png", 600, 600, "수련회 신청")])
+    assert _layout(res) == [("TXT", "겨울 수련회", "qr.png")]
+    assert "포스터" not in _text(res.slides[0])
+    assert res.issues == ["광고 카드의 이미지 'poster.png' (캡션: '겨울 수련회 포스터') 는 어떤 항목에도 쓰이지 않았습니다."]
+
+
+def test_a_note_about_how_the_file_was_sent_to_the_team_goes_with_the_note():
+    code = "● 겨울 수련회\n1월 10일까지 신청해 주세요.\nQR코드는 미디어팀 단톡방에 올려 드렸어요. 화면에 띄워 주세요"
+    res = build_ads(code, [_img("qr.png", 600, 600, "수련회 신청")])
+    assert _layout(res) == [("TXT", "겨울 수련회", "qr.png")]
+    assert res.slides[0].paragraphs == [["1월 10일까지 신청해 주세요."]]
