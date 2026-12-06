@@ -603,6 +603,68 @@ def test_amounts_in_words_stay_on_one_line(amount):
         assert sum(line.count(amount) for line in lines) == 3, (cap, lines)
 
 
+def _squeezed(text):
+    return "".join(text.split())
+
+
+def _cut(title, body, images=()):
+    """The ads built from one card, and each slide's text; no word lost or moved."""
+    res = build_ads(f"● {title}\n{body}", list(images))
+    texts = [_text(s) for s in res.slides]
+    assert _squeezed("".join(texts)) == _squeezed(body)
+    return res, texts
+
+
+def _on_one_slide(texts, phrase):
+    """Whether one slide holds the whole phrase (a line may still break inside it)."""
+    return any(_squeezed(phrase) in _squeezed(t) for t in texts)
+
+
+def test_a_date_in_brackets_stays_on_the_slide_of_its_time():
+    body = ("올해 예배 후에는 온 성도가 함께하는 애찬이 준비되어 있고 올해도 청년부와 주일학교가 함께 준비한 특별 순서가 이어질 "
+            "예정이며 송구영신 예배일(12월 31일) 오전 11시에 본당에서 성탄 축하 예배를 드리고 새가족 여러분도 부담 없이 오셔서 "
+            "함께 기뻐하는 시간이 되기를 바라며 많은 관심과 기도 부탁드립니다")
+    _, texts = _cut("송구영신 예배", body, [_img("qr.png", 600, 600, "송구영신 예배")])
+    assert _on_one_slide(texts, "예배일(12월 31일) 오전 11시에"), texts  # not "…예배일(12월 31일)" | "오전 11시에…"
+
+
+def test_a_slide_does_not_end_on_brackets_that_belong_to_the_words_after_them():
+    body = ("이번 여름 성경학교는 회비는 7월 25일까지 청년부 계좌로 입금해 주시고 올해는 외부 강사님을 모시고 세 번의 집회를 "
+            "준비하고 있으며 교사로 섬기실 분들은 7월 첫 주까지 교육부에 알려 주시고 문의는 교육부 사무실(031-123-4567)로 해 "
+            "주시고 성경학교(유치부·초등부) 교사 지원자는 7월 20일까지 교육부로 신청해 주시고 8월 2일(주일) 오후 2시에 본당에서 "
+            "개회 예배로 시작하고 많은 관심과 기도 부탁드립니다")
+    res, texts = _cut("여름 성경학교", body, [_img("qr.png", 600, 600, "여름 성경학교")])
+    assert _on_one_slide(texts, "성경학교(유치부·초등부) 교사 지원자는"), texts
+    assert not any(t.endswith(")") for t in texts[:-1]), texts
+    assert len(res.slides) == 3 and all(len([ln for p in s.paragraphs for ln in p]) <= 5 for s in res.slides)
+
+
+def test_a_place_ending_in_eseo_is_not_a_pause_to_end_a_slide_on():
+    body = ("올해 청년부 겨울 수련회는 1월 15일(수)부터 17일(금)까지 2박 3일 동안 양평 수양관에서 열리며 첫째 날 저녁에는 "
+            "외부 강사님을 모시고 집회를 하고 둘째 날에는 조별 활동과 레크리에이션이 이어지니 회비 8만 원은 1월 5일까지 청년부 "
+            "계좌로 입금해 주시고 자세한 일정은 청년부 단톡방에 안내된 내용을 꼭 확인해 주세요")
+    res, texts = _cut("겨울 수련회", body, [_img("qr.png", 600, 600, "겨울 수련회")])
+    assert len(res.slides) == 3 and texts[0].endswith("양평 수양관에서 열리며"), texts  # not "…수양관에서" | "열리며…"
+
+
+@pytest.mark.parametrize("tilde", ["~", "～", "〜"])
+def test_a_tilde_after_a_sentence_end_is_its_tone_not_a_range(tilde):
+    body = f"다음 주는 맛있는 떡국을 준비할 예정이에요{tilde} 많이 기대해 주세요{tilde} 새가족 여러분도 꼭 함께해요{tilde}"
+    for size in BODY_SIZES:
+        for qr in (False, True):
+            lines = wrap_text(body, ad_body_capacity_em(size, qr))
+            assert " ".join(lines) == body and not any(line.startswith(tilde) for line in lines), lines
+    # A list line ending in one is a sentence of its own: the sentence after it is its own paragraph.
+    res, _ = _cut("성탄 트리 장식", f"- 일시: 12월 13일(토) 오후 2시\n- 장소: 본당 로비\n- 간식도 넉넉히 준비해 둘게요{tilde}\n"
+                                "함께 장식할 분들은 청년부실로 오세요.")
+    assert [" ".join(p) for p in res.slides[0].paragraphs][-2:] == [f"- 간식도 넉넉히 준비해 둘게요{tilde}",
+                                                                    "함께 장식할 분들은 청년부실로 오세요."]
+    # A tilde with a time or a number after it is still a range.
+    text = f"성경학교 등록 데스크는 오전 10시{tilde} 오후 4시 사이에 교육관 1층 로비에서 운영됩니다"
+    for size in BODY_SIZES:
+        assert not any(line.endswith(tilde) for line in wrap_text(text, ad_body_capacity_em(size, False)))
+
+
 # -- which picture goes where -----------------------------------------------------------------------------------
 def _layout(res):
     """The slides as (kind, title, picture name) and the issues."""

@@ -2,7 +2,8 @@
 
 A QR code has a finder pattern in three corners: a dark square ring, a light ring and a dark centre,
 which a straight line through it crosses as dark, light, dark, light, dark in widths 1:1:3:1:1. A poster
-or photo is mostly colour. Everything here is plain Pillow and runs in a few milliseconds per picture.
+or photo is mostly colour. Everything here is plain Pillow and takes well under a tenth of a second per
+picture.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ def picture_kind(path: Path) -> str | None:
     try:
         with Image.open(path) as im:
             im.draft("RGB", (SIDE, SIDE))  # JPEG: decode at a reduced size, much faster
+            im.thumbnail((SIDE, SIDE))  # any other format: shrink before making any copy
             im = ImageOps.exif_transpose(im)
             rgb = _on_white(im)
     except Exception:  # noqa: BLE001 - an unreadable picture says nothing
@@ -50,20 +52,118 @@ def colour_share(rgb: Image.Image) -> float:
     return coloured / max(1, len(sat))
 
 
+MIN_SPAN = 0.4  # the code of a QR code picture spans at least this share of the picture's shorter side
+
+
 def has_finder_patterns(gray: Image.Image) -> bool:
     """Whether at least two of the top-left, top-right and bottom-left corners of the dark area hold
-    a QR finder pattern."""
-    threshold = _otsu(gray.histogram())
+    a QR finder pattern, and that area is most of the picture (not a small code printed on a poster).
+
+    A square picture is tried twice more, for a code on a coloured frame or card: with the darkest pixels
+    alone (the frame counts as light), and inside the largest light region (the code's quiet zone) when
+    that region is at least half the picture."""
+    hist = gray.histogram()
+    threshold = _otsu(hist)
+    if _finders_below(gray, threshold):
+        return True
+    if abs(gray.width - gray.height) > 0.04 * max(gray.size):
+        return False
+    darker = _otsu(hist[:threshold] + [0] * (256 - threshold))  # the dark class split again
+    if darker < threshold and _finders_below(gray, darker, span=0.55):  # a frame round a code, not a poster
+        return True
+    box = _largest_light_box(gray, threshold)
+    if box is None or box == (0, 0, gray.width, gray.height):
+        return False
+    if min(box[2] - box[0], box[3] - box[1]) < 0.5 * min(gray.size):
+        return False
+    crop = gray.crop(box)
+    return _finders_below(crop, _otsu(crop.histogram()))
+
+
+def _largest_light_box(gray: Image.Image, threshold: int, side: int = 128) -> tuple[int, int, int, int] | None:
+    """The bounding box of the largest 4-connected region of light pixels: found at a reduced size, then
+    trimmed to the light pixels at full size within one reduced pixel around it."""
+    small = gray.copy()
+    small.thumbnail((side, side))
+    w, h = small.size
+    light = [v >= threshold for v in small.tobytes()]
+    seen = bytearray(w * h)
+    best, best_box = 0, None
+    for start in range(w * h):
+        if not light[start] or seen[start]:
+            continue
+        seen[start] = 1
+        stack, count = [start], 0
+        x0, y0, x1, y1 = w, h, -1, -1
+        while stack:
+            i = stack.pop()
+            count += 1
+            x, y = i % w, i // w
+            x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+            for j in ((i - 1) if x else -1, (i + 1) if x < w - 1 else -1, i - w, i + w):
+                if 0 <= j < w * h and light[j] and not seen[j]:
+                    seen[j] = 1
+                    stack.append(j)
+        if count > best:
+            best, best_box = count, (x0, y0, x1 + 1, y1 + 1)
+    if best_box is None:
+        return None
+    sx, sy = gray.width / w, gray.height / h  # back at full size
+    x0, y0, x1, y1 = best_box
+    region = (max(0, int((x0 - 1) * sx)), max(0, int((y0 - 1) * sy)),
+              min(gray.width, int((x1 + 1) * sx) + 1), min(gray.height, int((y1 + 1) * sy) + 1))
+    inner = gray.crop(region).point(lambda v: 255 if v >= threshold else 0).getbbox()
+    if inner is None:
+        return None
+    return (region[0] + inner[0], region[1] + inner[1], region[0] + inner[2], region[1] + inner[3])
+
+
+def _finders_below(gray: Image.Image, threshold: int, span: float = MIN_SPAN) -> bool:
     dark = gray.point(lambda v: 255 if v < threshold else 0)  # dark pixels become 255
     box = dark.getbbox()
     if box is None:
         return False
     x0, y0, x1, y1 = box
-    if min(x1 - x0, y1 - y0) < 21:  # smaller than the smallest QR code at one pixel per module
+    if min(x1 - x0, y1 - y0) < max(21, span * min(gray.size)):  # too small for a QR code picture
         return False
     data = dark.tobytes()
-    found = sum(1 for corner in ("tl", "tr", "bl") if _finder_at(data, dark.width, dark.height, box, corner))
-    return found >= 2
+    boxes = [box]
+    main = _main_block(data, dark.width, box, max(3, dark.height // 50))
+    if main != box and min(main[2] - main[0], main[3] - main[1]) >= max(21, span * min(gray.size)):
+        boxes.append(main)  # a heading, caption or status bar beside the code moves the corners
+    for b in boxes:
+        if sum(1 for corner in ("tl", "tr", "bl") if _finder_at(data, dark.width, dark.height, b, corner)) >= 2:
+            return True
+    return False
+
+
+def _main_block(data: bytes, width: int, box: tuple[int, int, int, int], gap: int) -> tuple[int, int, int, int]:
+    """The tallest band of rows with dark pixels (bands are split by `gap` blank rows), narrowed to its widest
+    band of columns: the code itself when text sits above, below or beside it."""
+    x0, y0, x1, y1 = box
+    rows = [any(data[y * width + x0 : y * width + x1]) for y in range(y0, y1)]
+    ya, yb = _longest_run(rows, gap)
+    cols = [any(data[y * width + x] for y in range(y0 + ya, y0 + yb)) for x in range(x0, x1)]
+    xa, xb = _longest_run(cols, gap)
+    return x0 + xa, y0 + ya, x0 + xb, y0 + yb
+
+
+def _longest_run(marks: list[bool], gap: int) -> tuple[int, int]:
+    """The longest stretch from a marked index to a marked index with no `gap` unmarked ones in between."""
+    best, start, last, blank = (0, len(marks)), None, None, 0
+    best_len = -1
+    for i, m in enumerate(marks + [False] * (gap + 1)):
+        if m:
+            if start is None:
+                start = i
+            last, blank = i, 0
+        elif start is not None:
+            blank += 1
+            if blank >= gap:
+                if last + 1 - start > best_len:
+                    best, best_len = (start, last + 1), last + 1 - start
+                start, blank = None, 0
+    return best
 
 
 def _finder_at(data: bytes, width: int, height: int, box: tuple[int, int, int, int], corner: str) -> bool:

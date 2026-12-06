@@ -111,3 +111,85 @@ def test_a_jpeg_is_read_at_a_reduced_size(tmp_path):
     path = tmp_path / "large.jpg"
     path.write_bytes(buf.getvalue())
     assert picture_kind(path) == "qr"
+
+
+# -- a code on a frame or card, a heading above it, a small code on a light poster ------------------------
+def _letters(draw, left, top, right, height, fill, gap=20, width=70):
+    """A line of 'letters': blocks across the width, like a heading."""
+    for x in range(left, right - width, width + gap):
+        draw.rectangle([x, top, x + width, top + height], fill=fill)
+
+
+@pytest.mark.parametrize("ground,lettering", [
+    ((220, 240, 255), (255, 255, 255)),  # pale blue, white title
+    ((220, 240, 255), (255, 120, 60)),  # pale blue, orange title
+    ((255, 214, 0), (255, 255, 255)),  # yellow, white title
+    ((190, 240, 220), (255, 255, 255)),  # mint, white title
+])
+def test_a_small_qr_code_printed_on_a_light_poster_does_not_make_it_a_qr_code(tmp_path, ground, lettering):
+    """On a light poster with light lettering the printed code is the only dark thing: still a poster."""
+    w, h = 1080, 1350
+    poster = Image.new("RGB", (w, h), ground)
+    draw = ImageDraw.Draw(poster)
+    draw.ellipse([15, 220, 490, 695], fill=(235, 195, 250))
+    _letters(draw, 86, 94, 900, 100, lettering)
+    _letters(draw, 86, 214, 800, 100, lettering)
+    _letters(draw, 86, 540, 700, 50, (255, 120, 60), width=40)
+    poster.paste(qr_image(216, seed=12, quiet=2), (w - 216 - 75, h - 216 - 81))
+    assert picture_kind(_saved(tmp_path, poster)) != "qr"
+
+
+@pytest.mark.parametrize("colour", [(0, 128, 128), (200, 30, 30), (20, 30, 90), (255, 214, 0)])
+def test_a_qr_code_on_a_coloured_frame_is_recognised(tmp_path, colour):
+    code = qr_image(600, seed=14, quiet=2)
+    framed = Image.new("RGB", (720, 720), colour)
+    framed.paste(code, (60, 60))
+    assert picture_kind(_saved(tmp_path, framed)) == "qr"
+
+
+@pytest.mark.parametrize("ground", [(0, 128, 128), (200, 30, 30), (20, 30, 90)])
+def test_a_qr_code_in_a_white_box_on_a_coloured_card_is_recognised(tmp_path, ground):
+    card = Image.new("RGB", (1080, 1080), ground)
+    draw = ImageDraw.Draw(card)
+    _letters(draw, 140, 90, 960, 100, "white", gap=40, width=95)  # the card's title
+    draw.rectangle([210, 230, 870, 890], fill="white")
+    card.paste(qr_image(600, seed=15, quiet=2), (240, 260))
+    assert picture_kind(_saved(tmp_path, card)) == "qr"
+
+
+def test_a_square_card_with_a_white_panel_of_text_is_not_a_qr_code(tmp_path):
+    card = Image.new("RGB", (1080, 1080), (0, 128, 128))
+    draw = ImageDraw.Draw(card)
+    draw.rectangle([150, 150, 930, 930], fill="white")
+    rng = random.Random(5)
+    for top in range(200, 880, 60):
+        x = 200
+        while x < 860:
+            word = rng.randrange(40, 140)
+            draw.rectangle([x, top, min(x + word, 880), top + 30], fill="black")
+            x += word + rng.randrange(15, 35)
+    assert picture_kind(_saved(tmp_path, card)) != "qr"
+
+
+@pytest.mark.parametrize("heading,below", [(True, True), (True, False), (False, True)])
+def test_a_qr_card_with_a_heading_or_a_line_under_the_code_is_recognised(tmp_path, heading, below):
+    card = Image.new("RGB", (1080, 1350), "white")
+    draw = ImageDraw.Draw(card)
+    if heading:
+        _letters(draw, 150, 120, 930, 72, (20, 20, 20))
+    card.paste(qr_image(648, seed=16, quiet=1), (216, 270))
+    if below:
+        _letters(draw, 280, 960, 800, 56, (20, 20, 20), width=50)
+    assert picture_kind(_saved(tmp_path, card)) == "qr"
+
+
+def test_a_phone_screenshot_of_a_qr_code_is_recognised(tmp_path):
+    screen = Image.new("RGB", (1170, 2532), "white")
+    draw = ImageDraw.Draw(screen)
+    _letters(draw, 60, 40, 200, 48, "black", width=30, gap=8)  # the clock
+    draw.rectangle([1010, 55, 1110, 95], outline="black", width=4)  # the battery
+    _letters(draw, 60, 200, 300, 48, (0, 100, 255), width=40)  # "< back"
+    _letters(draw, 60, 400, 700, 80, "black")  # the page's title
+    screen.paste(qr_image(800, seed=17, quiet=2), (185, 800))
+    _letters(draw, 60, 1800, 1000, 48, (90, 90, 90), width=40)  # "scan with the camera"
+    assert picture_kind(_saved(tmp_path, screen)) == "qr"
