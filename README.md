@@ -27,30 +27,52 @@ else is deterministic code.
 3. **Builds the deck** with python-pptx, matching the reference deck's slide order, fonts, sizes,
    colours and positions:
    - Lyric text is sized so no line is wider than 11.6 in.
-   - 광고 text is wrapped at natural points, never inside a date, time, phone number or amount.
+   - 광고 text is wrapped at natural points, never inside a date, time, phone number or amount. A day
+     stays on the line of its time when that takes no extra line (`31일(목) 오후 2시`, `[12월 31일] 오전
+     11시`). A tilde after a sentence end is its tone and stays with its words (`많이 와 주세요~^^`,
+     `고마워~`). A range tilde may start a line but never ends one (`오전 10시` / `~ 오후 4시`), a time
+     with no end keeps its tilde (`오전 10시~`), and no line holds only `~` or other marks.
    - A long 광고 item is split over several slides before its text is shrunk. A sentence too long
-     for one slide is cut where a reader would pause (a sentence end, a comma, ~며, ~고), not mid-phrase,
-     and never inside a range such as `15일(금)~17일(주일)` or before a bracketed phrase.
+     for one slide is cut where a reader would pause (a sentence end, a comma, ~며, ~고, or after a place
+     such as `…본관에서`), not mid-phrase, and never inside a range such as `15일(금)~17일(주일)` or before
+     a bracketed phrase.
    - Notes to the people running the slides are followed and taken off the slides. `첨부한 이미지
-     띄워주세요` (or `포스터 화면에 띄워 주시기 바랍니다`, `웹자보 띄워주세요`, …) shows the item as its poster;
-     `QR코드 화면에 띄워 주세요` puts its QR code on its text slide; `텍스트로 띄워 주세요` keeps it as text.
-     Notes not to show something are followed too: `QR은 안 띄워도 돼요` leaves the QR code out,
-     `포스터는 띄우지 마세요` keeps the item as text, and `포스터 말고 QR코드만 띄워 주세요` shows the QR code
-     but not the poster. Only the note is removed: in
-     `1월 10일까지 신청해 주세요. (QR코드 띄워 주세요)` the sign-up stays. A note after the ● title works
-     too. A request to show something elsewhere (`인증 사진을 단톡방에 띄워 주세요`) is meant for the
-     congregation and stays on the slide, and so does a promise (`뽑힌 사진은 화면에 띄워 줄게요`). The
-     report lists every note it followed.
+     띄워주세요` (or `포스터 화면에 띄워 주시기 바랍니다`, `웹자보 띄워주세요`, `포스터 첨부했으니 띄워 주세요`,
+     …) shows the item as its poster; `QR코드 화면에 띄워 주세요` puts its QR code on its text slide;
+     `텍스트로 띄워 주세요` keeps it as text. A note may say when, for how long or how (`포스터는 예배
+     끝나고 띄워 주세요`, `QR은 이번 주까지만 띄워 주세요`), may be broken over two lines, and may be spelled
+     playfully (`QR 띄워 주세용`). Notes not to show something are followed too: `QR은 안 띄워도 돼요`,
+     `QR 없이 띄워 주세요` and `QR은 이번 주는 안 띄우면 안 될까요?` leave the QR code out, `포스터는 띄우지
+     마세요` keeps the item as text, and `포스터 말고 QR코드만 띄워 주세요` shows the QR code but not the
+     poster; `QR 띄우지 않으면 신청을 못 해요` asks for it. Only the note is removed: in
+     `1월 10일까지 신청해 주세요. (QR코드 띄워 주세요)` the sign-up stays, and a detail keeps its value
+     (`- 장소: 수양관 2층 세미나실 QR 띄워 주세요` keeps `- 장소: 수양관 2층 세미나실`). A line headed for the
+     team (`미디어팀: …`, `참고: …`) goes whole, and so do words to the team on a note's line (`포스터
+     보내드려요`, `늦게 보내 드려 죄송합니다`); thanks, apologies and promises to the congregation stay. A
+     note after the ● title works too, and a mark between the title's words stays (`청년부/대학부 연합
+     수련회 QR 띄워 주세요` keeps `청년부/대학부 연합 수련회`). A request to show something elsewhere
+     (`인증 사진을 단톡방에 띄워 주세요`, also when broken before `띄워 주세요`) is meant for the congregation
+     and stays on the slide, and so does a promise (`뽑힌 사진은 화면에 띄워 줄게요`). The report lists
+     every note it followed.
    - Each picture on the card is taken for a QR code or a poster by its caption, else by its pixels
      when they show a QR code's corner squares (also on a coloured frame or card, or in a phone
      screenshot; a small code printed on a poster, or one in a poster's white details panel, leaves it
-     a poster), else by its file name, else by its colour and shape. It goes to the item its caption
-     or file name names; a file name counts
-     only where its words begin words of a title, and words like `캡처`, `다운로드` or `오후` say
-     nothing. An unnamed poster goes to an item whose note asks for a picture. An unnamed QR code
-     goes to the item whose note asks for one, else the one whose text points at a QR code, else the
-     one mentioning a link or sign-up. When two items are equally likely, or a picture fits no item, it
-     is left out and the report says so; when it had to guess, the report asks you to check.
+     a poster) unless its file name calls it a poster (`포스터`, `웹자보`, `전단`, `배너`, `홍보물`), else
+     by its file name, else by its colour and shape. It goes to the item its caption or file name
+     names. A file-name word names a title word it begins, or one it sits inside if it has three
+     letters or more (`수련회 QR.png` names `겨울수련회`); words like `캡처`, `다운로드`, `제목 없는 디자인`
+     or a lone `오후` say nothing, and a number such as a year counts for little. An unnamed poster
+     goes to an item whose note asks for a picture. An unnamed QR code goes to the item whose note
+     asks for one, else the one whose text points at a QR code, else the one mentioning a link or
+     sign-up; a line about paying by QR (`카카오페이 QR로 결제 가능`) does not count. On an item over
+     several slides, or written as a poster part and a text part, the code goes with the sentence that
+     says where it is or signs up with it. An uncaptioned picture that only its pixels call a QR code
+     (such as a sign-up card with a big code), and whose file name says neither QR nor link, can be
+     shown as the poster of an item that asks for one and wants no QR code, when its file name names
+     that item or no other item asks for, points at or names a QR code; the report then asks you to
+     check. Otherwise it stays a QR code, and an item left without its poster names it in the report.
+     When two items are equally likely, or a picture fits no item, it is left out and the report says
+     so; when it had to guess, the report asks you to check.
    - A 광고 title too long for one line is shortened, first by rules and then, if needed, by Claude.
 4. **Checks the deck**: line widths, line counts, notes and QR size. It also renders preview contact
    sheets with LibreOffice.
@@ -283,6 +305,10 @@ Code layout:
   A card titled differently is reported as missing.
 - The sheet-music reading is checked against the lyrics, but not against the sheet itself. The
   report lists every repeat it added, so check those slides before the service.
+- Notes on the 광고 card and the pictures' places are worked out by rules over the wording, captions
+  and file names, not by AI. An unusually worded note can stay on a slide, a sentence for the
+  congregation can be taken for a note, and a picture can go to the wrong item. The report lists
+  every note it followed and every placement it guessed, so look over those before the service.
 
 ## Data handling
 
