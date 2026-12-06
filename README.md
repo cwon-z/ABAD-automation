@@ -112,7 +112,9 @@ ABAD_URL=https://abad.example.org ABAD_API_TOKEN=… scripts/trigger.sh         
 ABAD_URL=https://abad.example.org ABAD_API_TOKEN=… scripts/trigger.sh 2026-12-13   # a given Sunday
 ```
 
-Call it from any scheduler:
+Call it from any scheduler, at a time when the week's 큐시트 and cards are filled in; the examples
+use Saturday evening. A run before then fails, and its summary says what is missing (for example,
+a 큐시트 cleared for the next week has no `경배와 찬양` row). Run it again once Notion is ready.
 
 - **cron** on an always-on machine: `examples/crontab.txt`.
 - **GitHub Actions**, in a *private* repository: `examples/github-actions-weekly.yml`.
