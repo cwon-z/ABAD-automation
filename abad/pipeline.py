@@ -7,6 +7,7 @@ so any run can be inspected or rebuilt later without Notion.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import secrets
@@ -25,7 +26,7 @@ from .config import Settings
 from .dates import parse_service_date
 from .deck import SongPlan, build_plan, write_deck
 from .lyrics import parse_lyrics
-from .model import ServiceData
+from .model import ServiceData, title_key
 from .qa import QAResult, run_qa
 from .report import Report, build_report, summary_line, to_markdown
 
@@ -92,15 +93,41 @@ def prune_runs(settings: Settings) -> None:
 
 
 # -- overrides ---------------------------------------------------------------------------------------
-def load_overrides(settings: Settings, service_date: date, extra: dict[str, Any] | None) -> dict[str, Any]:
-    """Hand-written arrangements, by song title: data/overrides/<YYMMDD>.json and/or the API body."""
+def load_overrides(
+    settings: Settings, service_date: date, extra: dict[str, Any] | None, song_titles: list[str] | None = None
+) -> tuple[dict[str, Arrangement], list[str]]:
+    """Hand-written arrangements by song title (data/overrides/<YYMMDD>.json and/or the API body),
+    keyed by title_key, and a problem for each one that can't be used: unreadable, or (when
+    song_titles is given) for no song this week. Songs without a usable one go through the usual steps."""
     merged: dict[str, Any] = {}
+    problems: list[str] = []
     path = settings.data_dir / "overrides" / f"{service_date.strftime('%y%m%d')}.json"
     if path.exists():
-        merged.update(json.loads(path.read_text(encoding="utf-8")))
-    if extra:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            data = None
+            problems.append(f"직접 작성한 배치 파일 {path.name} 을(를) 읽지 못해 쓰지 않았습니다: {exc}")
+        if isinstance(data, dict):
+            merged.update(data)
+        elif data is not None:
+            problems.append(f"직접 작성한 배치 파일 {path.name} 은(는) 곡 제목별 JSON 객체여야 합니다. 쓰지 않았습니다.")
+    if isinstance(extra, dict):
         merged.update(extra)
-    return {"".join(k.split()): v for k, v in merged.items()}
+    out: dict[str, Arrangement] = {}
+    for title, value in merged.items():
+        try:
+            arr = Arrangement.from_dict(value)
+        except ValueError as exc:
+            problems.append(f"{title}: 직접 작성한 배치를 쓸 수 없어 평소대로 배치했습니다 ({exc}).")
+            continue
+        arr.source = "override"
+        if song_titles is not None and title_key(title) not in {title_key(t) for t in song_titles}:
+            problems.append(f"직접 작성한 배치 '{title}' 와(과) 제목이 맞는 곡이 이번 주에 없어 쓰지 않았습니다. "
+                            f"이번 주 곡: {', '.join(song_titles) or '없음'}.")
+            continue
+        out[title_key(title)] = arr
+    return out, problems
 
 
 # -- the run ---------------------------------------------------------------------------------------
@@ -213,7 +240,9 @@ def _arrange_songs(
     use_ai: bool,
     reader: SheetReader | None,
 ) -> tuple[list[SongPlan], dict[str, Any], SheetReader | None]:
-    by_title = load_overrides(settings, parse_service_date(svc.service_date), overrides)
+    titles = [song.title for card in (svc.worship, svc.prayer) if card is not None for song in card.songs]
+    by_title, problems = load_overrides(settings, parse_service_date(svc.service_date), overrides, titles)
+    svc.issues.extend(problems)
     jobs: list[SongJob] = []
     plans: list[SongPlan] = []
     for kind, card in (("worship", svc.worship), ("prayer", svc.prayer)):
@@ -229,7 +258,7 @@ def _arrange_songs(
     ai_info: dict[str, Any] = {"model": settings.model, "effort": settings.effort}
     ai_jobs = []
     for job in jobs:
-        if "".join(job.song.title.split()) in by_title:
+        if title_key(job.song.title) in by_title:
             continue
         if job.stanzas and job.sheet_paths:
             ai_jobs.append(job)
@@ -246,10 +275,9 @@ def _arrange_songs(
 
     arrangements: dict[str, Any] = {}
     for sp, job in zip(plans, jobs):
-        override = by_title.get("".join(sp.song.title.split()))
+        override = by_title.get(title_key(sp.song.title))
         if override is not None:
-            arr = Arrangement.from_dict(override)
-            arr.source = "override"
+            arr = copy.deepcopy(override)
         elif isinstance(results.get(job.key), Arrangement):
             arr = results[job.key]  # type: ignore[assignment]
         elif not sp.stanzas:

@@ -12,9 +12,11 @@ from pptx.util import Emu
 from abad.ads import build_ads
 from abad.arrangement import fallback_arrangement, validate_and_repair
 from abad.deck import SongPlan, build_plan, write_deck
-from abad.deck.writer import AD_QR_BOX, SLIDE_H, SLIDE_W, picture_source
+from abad.deck.writer import AD_QR_BOX, SLIDE_H, SLIDE_W, image_label_size, picture_source
 from abad.lyrics import parse_lyrics
-from abad.qa import check_deck
+import abad.qa as qa_module
+from abad.qa import _install_fonts, check_deck, render_preview
+from abad.textfit import pretendard_em
 
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 
@@ -61,6 +63,7 @@ def test_slide_order(deck):
         "찬양 2 | 고요한 강가에서",
         "고요한 강가에 앉아 / 흐르는 물소리 듣네",
         "작은 돌 하나 손에 쥐고 / 오늘을 감사하네",
+        "작은 돌 하나 손에 쥐고 / 오늘을 감사하네",  # marked "x2" and no sheet read: shown twice
         "기도 바로 시작해주세요!",
         "올해의 주제 | BETTER THAN NOW",
         "새가족 환영 / 처음 오신 분들을 환영합니다. / 예배 후 로비 안내 데스크에서 새가족 등록을\x0b도와드립니다.",
@@ -214,3 +217,40 @@ def test_webp_ad_images_do_not_break_the_deck(tmp_path, settings):
     prs = Presentation(str(write_deck(plan, settings, run_dir / "deck.pptx")))
     pictures = [sh for s in prs.slides for sh in s.shapes if sh.shape_type == 13]
     assert any(p._element.nvPicPr.cNvPr.get("descr", "").endswith(".webp") for p in pictures)
+
+
+def test_the_hidden_label_of_a_narrow_poster_stays_behind_it(tmp_path, settings):
+    run_dir = tmp_path / "run"
+    svc = make_service(run_dir)
+    title = "겨울 수련회 홍보 영상 상영과 온라인 생중계 함께 보기 안내"
+    poster = next(att for att in svc.ads.images if att.name == "poster.png")
+    Image.new("RGB", (1080, 1920), "navy").save(run_dir / poster.path)  # phone format, 9:16
+    poster.width, poster.height = 1080, 1920
+    svc.ads.code_text = f"● {title}\n- 첨부한 이미지 띄워주세요."
+    poster.caption = ""
+    ads = build_ads(svc.ads.code_text, [poster])
+    plan = build_plan(svc, [], ads, settings, run_dir)
+    prs = Presentation(str(write_deck(plan, settings, run_dir / "deck.pptx")))
+    slide = next(s for s in prs.slides if texts(s) == [title])
+    pic = next(sh for sh in slide.shapes if sh.shape_type == 13)
+    label = slide.shapes.title
+    assert pic.width < SLIDE_W / 2  # letterboxed
+    assert (label.left, label.top, label.width, label.height) == (pic.left, pic.top, pic.width, pic.height)
+    size = label.text_frame.paragraphs[0].runs[0].font.size.pt
+    assert size < 16 and pretendard_em(title) * size / 72 < Emu(pic.width).inches
+    assert image_label_size("짧은 이름", SLIDE_W) == 16.0  # a full-slide picture keeps the usual label
+
+
+def test_a_preview_failure_never_fails_the_run(tmp_path, monkeypatch):
+    fonts = tmp_path / "fonts"
+    fonts.mkdir()
+    (fonts / "Broken.ttf").symlink_to(tmp_path / "missing.ttf")
+    _install_fonts(tmp_path / "home", fonts)  # a dangling link is skipped
+    assert (tmp_path / "home" / ".fonts" / "Pretendard-Bold.otf").exists()
+
+    def boom(*args, **kwargs):
+        raise PermissionError("/fonts")
+
+    monkeypatch.setattr(qa_module, "_render_preview", boom)
+    files, note = render_preview(tmp_path / "deck.pptx", tmp_path)
+    assert files == [] and note.startswith("preview failed: PermissionError")

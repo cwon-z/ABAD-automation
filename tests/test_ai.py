@@ -327,3 +327,43 @@ def test_answer_finished_by_a_fallback_model_through_the_sdk(tmp_path, settings)
         assert arr.key == ARRANGEMENT_A["key"]
         assert reader.usage.fallbacks == 1 and "claude-opus-4-8" in reader.usage.models
         assert reader.usage.cost_usd() == pytest.approx((1500 * 4 + 30 * 20 + 1530 * 5 + 670 * 25) / 1e6)
+
+
+class _TitleClient(FakeClient):
+    """Answers 광고 title requests from a list, one answer per request."""
+
+    def __init__(self, answers):
+        super().__init__()
+        self.answers = list(answers)
+
+    def _stream(self, **kwargs):
+        self.title = self.answers.pop(0)
+        return super()._stream(**kwargs)
+
+
+def test_a_title_answer_that_does_not_fit_gets_one_retry_and_only_a_fit_is_cached(tmp_path, settings):
+    too_wide = "WINTER RETREAT 2027 REGISTRATION"  # 16 "syllables" by a naive count, 21.3 em measured
+    client = _TitleClient([too_wide, "겨울 수련회 신청"])
+    reader = SheetReader(settings, client=client)
+    assert reader.shorten_title("ABAD WINTER RETREAT 2027 REGISTRATION 안내", 19.1) == "겨울 수련회 신청"
+    assert len(client.calls) == 2
+    retry = client.calls[1]["messages"][0]["content"][0]["text"]
+    assert too_wide in retry and "units" in retry
+
+    client = _TitleClient([too_wide, too_wide])
+    reader = SheetReader(settings, client=client)
+    assert reader.shorten_title("ANOTHER VERY LONG ENGLISH TITLE FOR THE SLIDE", 19.1) is None
+    again = SheetReader(settings, client=_TitleClient(["짧은 제목"]))
+    assert again.shorten_title("ANOTHER VERY LONG ENGLISH TITLE FOR THE SLIDE", 19.1) == "짧은 제목"  # nothing cached
+
+
+def test_unreadable_cache_entries_are_ignored(tmp_path, settings):
+    reader = SheetReader(settings, client=FakeClient())
+    job = job_for(tmp_path)
+    key = cache_key(job, settings)
+    reader.cache_dir.mkdir(parents=True, exist_ok=True)
+    for bad in ('["a list"]', '{"arrangement": "Int(8)"}', "{not json"):
+        (reader.cache_dir / f"{key}.json").write_text(bad, encoding="utf-8")
+        arr = reader.read(job)
+        assert arr.source == "ai"
+        (reader.cache_dir / f"{key}.json").unlink()

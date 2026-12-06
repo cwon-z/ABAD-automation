@@ -30,10 +30,11 @@ from .arrangement import Arrangement
 from .config import Settings
 from .lyrics import Stanza
 from .model import Song
+from .textfit import PAPERLOGY, estimate_em
 
 log = logging.getLogger(__name__)
 
-PROMPT_VERSION = "2026-12-06.1"
+PROMPT_VERSION = "2026-12-06.2"
 MAX_TOKENS = 32000
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -181,7 +182,9 @@ title_note too (e.g. "F. Intro 4마디 후 V 시작.").
   - {"type": "interlude", "bars": n, "players": …} where the band plays between sung parts \
 (Inter, Interlude, 간주). players only if the sheet says who plays that interlude (for example \
 it is listed under "Full Band"); otherwise "".
-  - {"type": "outro", "bars": n, "players": …} at the end if there is an Outro or Ending.
+  - {"type": "outro", "bars": n, "players": …} where the form has an Outro or Ending, normally \
+last. If the sheet or the 전달사항 has a part sung after it (e.g. "Outro 후 목소리로 두 번"), put \
+those stanzas after the outro item.
   - section: the section the stanza or cue belongs to (V1, V2, P.c, C, C2, B, Inter1, Outro …).
   - stanza is 0 for interlude and outro items; bars and players are 0 and "" for lyrics.
 - warnings: what you couldn't read or what doesn't add up, short Korean lines. Empty if none.
@@ -420,11 +423,15 @@ class SheetReader:
         key = cache_key(job, self.settings)
         cached = self._cache_get(key)
         if cached is not None:
-            with self.usage._lock:
-                self.usage.cache_hits += 1
-            arr = Arrangement.from_dict(cached["arrangement"])
-            arr.source = "cache"
-            return arr
+            try:
+                arr = Arrangement.from_dict(cached.get("arrangement"))
+            except ValueError:
+                log.warning("ignoring an unreadable cache entry for %s", job.song.title)
+            else:
+                with self.usage._lock:
+                    self.usage.cache_hits += 1
+                arr.source = "cache"
+                return arr
         content: list[dict[str, Any]] = [{"type": "text", "text": describe_song(job)}]
         sheets = job.sheet_paths
         content.append({"type": "text", "text": f"Sheet music: {len(sheets)} page(s) follow."})
@@ -435,8 +442,11 @@ class SheetReader:
                 content.append({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}})
         content.append({"type": "text", "text": "Return the arrangement for this song as JSON."})
         data, served_by = self._call(content, ARRANGEMENT_SCHEMA, self.settings.effort, MAX_TOKENS, SYSTEM_PROMPT)
+        try:
+            arr = Arrangement.from_dict(data)
+        except ValueError as exc:
+            raise AIError(f"the answer was not an arrangement ({exc})") from None
         self._cache_put(key, {"arrangement": data, "model": served_by, "song": job.song.title})
-        arr = Arrangement.from_dict(data)
         arr.source = "ai"
         return arr
 
@@ -461,27 +471,42 @@ class SheetReader:
 
     # -- 광고 titles ------------------------------------------------------------------------------
     def shorten_title(self, title: str, capacity_em: float) -> str | None:
+        """A shorter 광고 title that fits in capacity_em (Paperlogy em), or None.
+
+        An answer that is still too wide gets one retry with its measured width; only an answer
+        that fits is returned and cached.
+        """
         key = hashlib.sha256(
             json.dumps(["title", PROMPT_VERSION, self.settings.model, title, round(capacity_em, 2)],
                        ensure_ascii=False).encode()
         ).hexdigest()
         cached = self._cache_get(key)
         if cached is not None:
-            with self.usage._lock:
-                self.usage.cache_hits += 1
-            return str(cached.get("title", "")).strip() or None
+            short = str(cached.get("title", "")).strip()
+            if short and estimate_em(short, PAPERLOGY) <= capacity_em:
+                with self.usage._lock:
+                    self.usage.cache_hits += 1
+                return short
         prompt = (
             "This is the title of an announcement slide for a Korean church youth service. It must fit "
-            f"on one line of about {int(capacity_em)} Korean syllables (Latin letters, digits and spaces "
-            "count roughly half). Shorten it, keeping the meaning and the key words people will look for; "
-            "drop organisation names, quotes and filler first. Reply with the shortened title only.\n\n"
-            f"Title: {title}"
+            f"on one line: at most {capacity_em:.1f} width units, where a Korean syllable is 1 unit, a capital "
+            "letter 0.72, a digit 0.62, a lower-case letter 0.6, a space 0.28 and punctuation about 0.35. "
+            f"The title now measures {estimate_em(title, PAPERLOGY):.1f} units. Shorten it, keeping the meaning "
+            "and the key words people will look for; drop organisation names, quotes and filler first. "
+            f"Reply with the shortened title only.\n\nTitle: {title}"
         )
-        data, served_by = self._call([{"type": "text", "text": prompt}], TITLE_SCHEMA, "low", 4000,
-                                     "You shorten Korean slide titles.")
-        short = str(data.get("title", "")).strip()
-        self._cache_put(key, {"title": short, "model": served_by, "original": title})
-        return short or None
+        retry = ""
+        for _ in range(2):
+            data, served_by = self._call([{"type": "text", "text": prompt + retry}], TITLE_SCHEMA, "low", 4000,
+                                         "You shorten Korean slide titles.")
+            short = str(data.get("title", "") if isinstance(data, dict) else "").strip()
+            width = estimate_em(short, PAPERLOGY)
+            if short and width <= capacity_em:
+                self._cache_put(key, {"title": short, "model": served_by, "original": title})
+                return short
+            retry = (f"\n\nAn earlier answer, “{short}”, measures {width:.1f} units, over the "
+                     f"{capacity_em:.1f}-unit limit. Make it shorter.")
+        return None
 
     # -- cache --------------------------------------------------------------------------------------
     def _cache_get(self, key: str) -> dict | None:
@@ -489,9 +514,10 @@ class SheetReader:
         if not path.exists():
             return None
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return None
+        return value if isinstance(value, dict) else None
 
     def _cache_put(self, key: str, value: dict) -> None:
         self.cache_dir.mkdir(parents=True, exist_ok=True)

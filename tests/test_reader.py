@@ -11,13 +11,14 @@ from PIL import Image
 from abad.model import ServiceData
 from abad.notion import client as client_module
 from abad.notion.client import NotionError, NotionPublicClient
-from abad.notion.reader import _load_song_card, asset_file_name, section_of
+from abad.notion.reader import _load_song_card, asset_file_name, section_of, strip_template
 from abad.notion.records import RecordMap
 
 CARD = "c0000000-0000-4000-8000-000000000000"
 # Blocks made together get ids that start alike: both images below share their first 13 characters.
 IMAGE_1 = "2b7a1c00-d760-8001-aaaa-000000000001"
 IMAGE_2 = "2b7a1c00-d760-8001-aaaa-000000000002"
+IMAGE_3 = "2b7a1c00-d760-8001-aaaa-000000000003"
 
 
 def _png(size):
@@ -163,3 +164,65 @@ def test_a_file_that_cannot_be_saved_is_reported(tmp_path):
     card = _load_song_card(notion, CARD, "300303 경배와찬양", "경배와찬양", svc, tmp_path, missing)
     assert card.songs[0].images[0].status.startswith("failed")
     assert any("저장하지 못했습니다" in i for i in svc.issues)
+
+
+def test_text_typed_into_the_template_blocks_is_kept(tmp_path):
+    blocks = [
+        _block(CARD, "page", "300303 기도찬양", content=["s", "n", "nt", "f", "ft", IMAGE_3]),
+        _block("s", "sub_header", "조용한 기도"),
+        _block("n", "header_4", "전달사항"),
+        _block("nt", "text", "아바드에 전달하실 사항을 작성해주세요.\n2번째 후렴 뒤 바로 브릿지"),
+        _block("f", "header_4", "첨부파일"),
+        _block("ft", "text", "<가사> txt 파일을 넣으시거나, 텍스트로 작성해주세요.\n<악보> 이미지를 캡처하여 첨부해주세요.\n"
+                             "첫 줄 가사\n둘째 줄 가사\n\n셋째 줄 가사"),
+        _image(IMAGE_3, "sheet.png"),
+    ]
+    svc = ServiceData(service_date="2030-03-03", hub_page_id="h", hub_url="")
+    (tmp_path / "assets").mkdir()
+    card = _load_song_card(FakeNotion(blocks), CARD, "300303 기도찬양", "기도찬양", svc, tmp_path, tmp_path / "assets")
+    song = card.songs[0]
+    assert song.delivery_note == "2번째 후렴 뒤 바로 브릿지"
+    assert song.lyrics_source == "text" and song.lyrics == "첫 줄 가사\n둘째 줄 가사\n\n셋째 줄 가사"
+    assert not svc.issues
+
+
+@pytest.mark.parametrize("text,kept", [
+    ("아바드에 전달하실 사항을 작성해주세요.", ""),
+    ("<가사> txt 파일을 넣으시거나, 텍스트로 작성해주세요.\n<악보> 이미지를 캡처하여 첨부해주세요.", ""),
+    ("아바드에 전달하실 사항을 작성해주세요. 건반만 연주", "건반만 연주"),
+    ("1절\n\n2절", "1절\n\n2절"),
+])
+def test_strip_template(text, kept):
+    assert strip_template(text) == kept
+
+
+def test_a_link_with_korean_in_its_query_is_encoded(monkeypatch):
+    requested = []
+
+    def fake_urlopen(req, timeout):
+        requested.append(req.full_url)
+        req.full_url.encode("ascii")  # what http.client needs for the request line
+        return _Answer(b"PNGDATA")
+
+    monkeypatch.setattr(client_module.urllib.request, "urlopen", fake_urlopen)
+    client = NotionPublicClient("https://notion.invalid", retries=0)
+    data = client.download("https://img.example.org/qr.png?data=수련회 신청#맨 위", "b1", image=True)
+    assert data == b"PNGDATA"
+    assert requested == ["https://img.example.org/qr.png?data=%EC%88%98%EB%A0%A8%ED%9A%8C%20%EC%8B%A0%EC%B2%AD"
+                         "#%EB%A7%A8%20%EC%9C%84"]
+
+
+def test_one_bad_attachment_does_not_stop_the_card(tmp_path):
+    class Broken(FakeNotion):
+        def download(self, source, block_id, image=False):
+            if block_id == IMAGE_1:
+                raise UnicodeEncodeError("ascii", "수", 0, 1, "ordinal not in range(128)")
+            return super().download(source, block_id, image)
+
+    svc = ServiceData(service_date="2030-03-03", hub_page_id="h", hub_url="")
+    (tmp_path / "assets").mkdir()
+    card = _load_song_card(Broken(_card_blocks()), CARD, "300303 경배와찬양", "경배와찬양", svc, tmp_path,
+                           tmp_path / "assets")
+    assert card.songs[0].images[0].status.startswith("failed")
+    assert card.songs[1].images[0].status == "downloaded"
+    assert any("다운로드 실패" in i for i in svc.issues)

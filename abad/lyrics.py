@@ -8,10 +8,16 @@ from dataclasses import dataclass, field
 ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"), None)
 SECTION_LABEL = re.compile(
     r"^\s*[\[(<]?\s*(v(erse)?|p\.?\s?c|pre[- ]?chorus|c(horus)?|b(ridge)?|int(ro)?|inter(lude)?|out(ro)?|ending|tag|"
-    r"refrain|후렴|간주|전주|후주|브릿지|브리지)\s*\d*\s*[\])>]?\s*:?\s*$",
+    r"refrain|후렴|간주|전주|후주|브릿지|브리지|\d+\s*절)\s*\d*\s*[\])>]?\s*:?\s*$",
     re.IGNORECASE,
 )
-REPEAT_MARK = re.compile(r"\s*[\[(]?\s*(?<![A-Za-z])[xX×]\s*\d+\s*[\])]?\s*$")
+# "x2", "(x2)", "2x", "×3", "2번 반복", "(반복)" at the end of a line, or "반복" on a line of its own.
+REPEAT_MARK = re.compile(
+    r"(^|\s)[\[(]?\s*([x×]\s*\d+|\d+\s*[x×]|\d+\s*(번|회)\s*반복)\s*[\])]?\s*$"
+    r"|(^|\s)[\[(]\s*반복\s*[\])]\s*$|^\s*반복\s*$",
+    re.IGNORECASE,
+)
+BREAK_LABEL = re.compile(r"^(간주|inter(lude)?)\s*\d*$", re.IGNORECASE)
 STRAY_LATIN = re.compile(r"^[A-Za-z]$")
 
 
@@ -56,31 +62,37 @@ def parse_lyrics(text: str) -> ParsedLyrics:
     if current:
         blocks.append((gap, current))
 
-    pending_label = ""
+    pending_label, pending_repeat = "", ""
     stray: list[str] = []
     for gap, lines in blocks:
-        label, repeat = pending_label, ""
-        pending_label = ""
+        label, repeat = pending_label, pending_repeat
+        pending_label = pending_repeat = ""
         kept: list[str] = []
         for line in lines:
-            if SECTION_LABEL.match(line):
-                label = line.strip("[]()<>: ").strip()
+            m = REPEAT_MARK.search(line)
+            mark = m.group(0).strip() if m else ""
+            rest = line[: m.start()].strip() if m else line
+            if rest and SECTION_LABEL.match(rest):
+                # "Chorus", "[후렴] x2", "1절:" — a label line; any repeat mark on it belongs to this stanza
+                label = rest.strip("[]()<>: ").strip()
+                repeat = repeat or mark
                 out.notes.append(f"구간 표시 줄 '{line}' 은(는) 슬라이드에서 뺐습니다.")
                 continue
             if has_hangul and STRAY_LATIN.match(line):
                 stray.append(line)
                 continue
-            m = REPEAT_MARK.search(line)
-            if m and line[: m.start()].strip():
-                repeat = m.group(0).strip()
-                line = line[: m.start()].rstrip()
-            elif m:
-                repeat = line.strip()
+            if mark and not rest:  # a line that is only "x2"
+                if not kept and not label and out.stanzas:
+                    out.stanzas[-1].repeat_mark = out.stanzas[-1].repeat_mark or mark  # it ends the stanza above
+                else:
+                    repeat = mark
                 continue
+            if mark:
+                repeat, line = mark, rest
             kept.append(line)
         if not kept:
-            if label:
-                pending_label = label
+            if label:  # a label (and maybe a repeat mark) on its own: it heads the next stanza
+                pending_label, pending_repeat = label, repeat
             continue
         out.stanzas.append(
             Stanza(index=len(out.stanzas) + 1, lines=kept, gap_before=max(gap, 1), label=label, repeat_mark=repeat)
@@ -92,8 +104,14 @@ def parse_lyrics(text: str) -> ParsedLyrics:
         out.stanzas[0].gap_before = 0
     for st in out.stanzas:
         if st.repeat_mark:
-            out.notes.append(f"{st.index}번째 단락에 반복 표시 '{st.repeat_mark}' 가 있습니다 (악보 기준으로 반복 처리).")
+            out.notes.append(f"{st.index}번째 단락에 반복 표시 '{st.repeat_mark}' 가 있습니다.")
     return out
+
+
+def repeat_count(mark: str) -> int:
+    """How many times a repeat mark asks for its stanza in all: "x3" → 3, "반복" → 2."""
+    m = re.search(r"\d+", mark)
+    return max(2, min(int(m.group()), 8)) if m else 2
 
 
 def chunk_lines(lines: list[str], size: int = 2) -> list[list[str]]:

@@ -11,7 +11,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from .lyrics import Stanza
+from .lyrics import BREAK_LABEL, Stanza, repeat_count
 
 ITEM_TYPES = ("lyrics", "interlude", "outro")
 
@@ -45,9 +45,21 @@ class Arrangement:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Arrangement":
-        """Accepts this class's own dict form and the AI's JSON form ({"intro": {...}})."""
-        intro = data.get("intro") or {}
+    def from_dict(cls, data: Any) -> "Arrangement":
+        """Accepts this class's own dict form and the AI's JSON form ({"intro": {...}}).
+
+        Raises ValueError for anything else, such as a hand-written override that is not an object
+        or whose "items" is not a list. Missing items are fine: every stanza is then shown in order.
+        """
+        if not isinstance(data, dict):
+            raise ValueError(f"an arrangement must be a JSON object, not {type(data).__name__}")
+        items = data.get("items")
+        if items is None:
+            items = []
+        if not isinstance(items, list):
+            raise ValueError('"items" must be a list')
+        intro = data.get("intro")
+        intro = intro if isinstance(intro, dict) else {}
         arr = cls(
             key=_s(data.get("key")),
             tempo=_s(data.get("tempo")),
@@ -55,13 +67,13 @@ class Arrangement:
             intro_bars=_i(data.get("intro_bars", intro.get("bars", 0))),
             intro_players=_s(data.get("intro_players", intro.get("players", ""))),
             title_note=_s(data.get("title_note")),
-            sheet_notes=[_s(x) for x in data.get("sheet_notes") or [] if _s(x)],
-            warnings=[_s(x) for x in data.get("warnings") or [] if _s(x)],
+            sheet_notes=[_s(x) for x in _list(data.get("sheet_notes")) if _s(x)],
+            warnings=[_s(x) for x in _list(data.get("warnings")) if _s(x)],
             source=_s(data.get("source")) or "ai",
-            added_repeats=[_s(x) for x in data.get("added_repeats") or []],
-            repairs=[_s(x) for x in data.get("repairs") or []],
+            added_repeats=[_s(x) for x in _list(data.get("added_repeats"))],
+            repairs=[_s(x) for x in _list(data.get("repairs"))],
         )
-        for raw in data.get("items") or []:
+        for raw in items:
             if not isinstance(raw, dict):
                 continue
             arr.items.append(
@@ -75,6 +87,10 @@ class Arrangement:
                 )
             )
         return arr
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [value] if isinstance(value, str) else []
 
 
 def _s(value: Any) -> str:
@@ -131,7 +147,8 @@ def validate_and_repair(arr: Arrangement, stanzas: list[Stanza]) -> Arrangement:
             next_new += 1
         else:
             out.append(item)
-            arr.added_repeats.append(f"{s}번째 단락 「{first_line[s]}」 을(를) 악보에 따라 한 번 더 넣었습니다.")
+            why = "가사의 반복 표시에 따라" if arr.source == "fallback" else "악보에 따라"
+            arr.added_repeats.append(f"{s}번째 단락 「{first_line[s]}」 을(를) {why} 한 번 더 넣었습니다.")
     if next_new <= n:
         rest = list(range(next_new, n + 1))
         tail: list[ArrItem] = []
@@ -164,7 +181,7 @@ def _tidy_cues(items: list[ArrItem], arr: Arrangement) -> list[ArrItem]:
         if i > last and item.type == "interlude":
             item.type = "outro"
             arr.repairs.append("마지막 가사 뒤의 간주를 아웃트로로 바꿨습니다.")
-        elif i < last and item.type == "outro":
+        elif i < last and item.type == "outro" and not _deliberate_outro(item, arr):
             item.type = "interlude"
             arr.repairs.append("곡 중간의 아웃트로를 간주로 바꿨습니다.")
         if result and result[-1].type == item.type:
@@ -179,6 +196,12 @@ def _tidy_cues(items: list[ArrItem], arr: Arrangement) -> list[ArrItem]:
             continue
         result.append(item)
     return result
+
+
+def _deliberate_outro(item: ArrItem, arr: Arrangement) -> bool:
+    """An outro with lyrics after it is kept when it was written by hand or read as Out/Outro/Ending
+    from the sheet: the sheet can say "Outro 후 목소리로 두 번" (sung again after the outro)."""
+    return arr.source == "override" or bool(re.search(r"out|ending|후주", item.section, re.IGNORECASE))
 
 
 def _ranges(nums: list[int]) -> str:
@@ -197,13 +220,20 @@ def _ranges(nums: list[int]) -> str:
 
 # -- without AI ----------------------------------------------------------------------------------
 def fallback_arrangement(stanzas: list[Stanza], reason: str) -> Arrangement:
-    """Every stanza in order. A double blank line in the lyrics usually marks an instrumental
-    break, so it becomes an Interlude slide (bar count unknown without the sheet)."""
+    """Every stanza in order, as the lyrics file lays it out.
+
+    A double blank line or a "간주"/"Interlude" label marks an instrumental break, so it becomes an
+    Interlude slide (bar count unknown without the sheet). A stanza marked "x2" is shown that many
+    times; validate_and_repair lists each extra pass under the repeats added.
+    """
     arr = Arrangement(source="fallback")
     for st in stanzas:
-        if st.gap_before >= 2 and arr.items:
+        is_break = bool(BREAK_LABEL.match(st.label))
+        if arr.items and (st.gap_before >= 2 or is_break):
             arr.items.append(ArrItem("interlude", note="악보를 읽지 못해 마디 수를 모릅니다. 확인해 주세요."))
-        arr.items.append(ArrItem("lyrics", st.index, section=st.label))
+        section = "" if is_break else st.label
+        times = repeat_count(st.repeat_mark) if st.repeat_mark else 1
+        arr.items.extend(ArrItem("lyrics", st.index, section=section) for _ in range(times))
     arr.warnings.append(reason)
     return arr
 

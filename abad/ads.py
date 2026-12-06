@@ -1,8 +1,9 @@
 """광고 card → slide layouts. Fully deterministic.
 
-* Items start with ●. Details start with "- " or "* ". Other lines continue the item.
+* Items start with ●. Details start with "-", "*" or "1.". Other lines continue the item.
 * "첨부한 이미지 띄워주세요" (and variants) turns the item into a full-screen image slide.
-* Prose is reflowed sentence by sentence; list lines keep their source line breaks.
+* Prose is reflowed sentence by sentence; a source line that ends a statement ("…합니다", "…주세요")
+  or is a short heading ends its paragraph. List lines keep their source line breaks.
 * Lines are broken at natural points (sentence end, "/", comma, clause endings, before "(")
   and never inside a date/time, a number or a bracketed phrase unless unavoidable.
 * Body text stays at 37 pt; a long item is split over several slides with the same
@@ -26,24 +27,60 @@ from .textfit import (
 )
 
 BODY_SIZES = (37.0, 36.0, 35.0, 34.0, 33.0, 32.0)
-IMAGE_REQUEST = re.compile(r"(이미지|사진|포스터)\S*\s*(를|을)?\s*(띄워|띄어|보여|사용|넣어)|첨부\S*\s*(이미지|사진)")
-LIST_MARK = re.compile(r"^\s*([-*•·▪︎◦]|\d+[.)])\s+")
-QR_HINT = re.compile(r"QR|큐알|링크|신청|접수", re.IGNORECASE)
+# An operator asking for the item's picture on screen: "첨부한 이미지 띄워주세요", "(이미지를 띄워주세요)",
+# "포스터 첨부했습니다. 화면에 띄워주세요". Only 띄우다 in request form counts, so a sentence meant for the
+# congregation ("포토존 사진을 보여주시면 간식을 드립니다") stays on the slide.
+IMAGE_NOUN = re.compile(r"이미지|사진|포스터|첨부|파일|화면|그림")
+# A request to show something: "띄워 주세요", "띄워주시길 바랍니다", "띄워 주실 수 있을까요", "띄워줬으면",
+# "띄워 놓아 주세요". The verb's word and the word after it are captured for _asks_to_display.
+DISPLAY_VERB = re.compile(r"띄[워어우](?:\s*(?:놓아|놔|두어|둬))?\s*(주\S*|줘\S*|줬\S*|줄|준)(?:\s+(\S+))?")
+# "띄워 주시는/주신/주는/줄 …" describes the noun after it ("화면에 띄워 주시는 QR코드로 신청해 주세요"),
+# unless that noun is 수/것 ("띄워 줄 수 있나요", "띄워 주시는 것이 좋겠습니다").
+_ADNOMINAL = re.compile(r"주시?(는|던)|주신|주실|준|줄")
+_MODAL_NOUN = re.compile(r"수|것|거|줄")
+# A picture sent somewhere other than the screen: the line speaks to the congregation ("단톡방에 띄워 주세요").
+ELSEWHERE = re.compile(r"단톡|카톡|톡방|채팅|SNS|인스타|게시판|밴드|홈페이지", re.IGNORECASE)
+# "- 일시", "* 참고", "•장소", "1) 일시", "2. 장소" — but not a dotted date such as "2026. 12. 20.".
+LIST_MARK = re.compile(r"^\s*([-*•·▪◦](?=\s|[가-힣A-Za-z0-9(\[<\"'])|\d+[.)](?=\s|[가-힣])(?!\s*\d))")
+_QR_WORD = r"(?<![A-Za-z])QR(?![A-Za-z])|큐알"
+QR_WORD = re.compile(_QR_WORD, re.IGNORECASE)
+QR_HINT = re.compile(rf"{_QR_WORD}|링크|신청|접수", re.IGNORECASE)
+URL = re.compile(r"(https?://|www\.)\S+|[\w.-]+\.(com|net|org|kr|gle|ly|me|io|co|page|link)(/\S*)?", re.IGNORECASE)
 SENTENCE_END = re.compile(r"(?<=[.!?。])\s+")
 ORG_WORDS = ("수원성교회", "청년공동체", "청년교구", "청년부", "아바드")
 QUOTES = "'\"‘’“”「」『』"
 
 # Spans that should not be split across lines.
-_DATE = r"(\d{4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일(\s*\([^)]{1,4}\))?"
-_DATE_NUM = r"\d{4}[-./]\d{1,2}[-./]\d{1,2}(\s*\([^)]{1,4}\))?"
+_WEEKDAY = r"(\s*\([^)]{1,4}\))?"
+_DATE = (
+    r"((\d{4}\s*년\s*)?\d{1,2}\s*월\s*\d{1,2}\s*일"  # 2026년 12월 20일
+    r"|\d{4}-\d{1,2}-\d{1,2}"  # 2026-12-20
+    r"|(\d{4}\s*\.\s*)?\d{1,2}\s*\.\s*\d{1,2}\s*\.?"  # 2026. 12. 20.  12.20
+    r"|(\d{4}/)?\d{1,2}/\d{1,2})"  # 12/20
+    + _WEEKDAY
+)
+DOTTED_DATE = re.compile(r"(\d{4}\s*\.\s*)?\d{1,2}\s*\.\s*\d{1,2}\s*\.?")
 _TIME = r"((오전|오후|아침|낮|저녁|밤|새벽)\s*)?\d{1,2}\s*(:\s*\d{2}|시(\s*\d{1,2}\s*분|\s*반)?)"
 PROTECTED = [
-    re.compile(rf"({_DATE}|{_DATE_NUM})(\s+{_TIME})?"),  # a date with its time: keep together if possible
-    re.compile(rf"{_DATE}|{_DATE_NUM}"),  # never split the date itself, e.g. 1월 15일(화)
+    re.compile(rf"{_DATE}(\s+{_TIME})?"),  # a date with its time: keep together if possible
+    re.compile(_DATE),  # never split the date itself, e.g. 1월 15일(화), 2026. 12. 20.(주일)
+    re.compile(rf"~\s*\d{{1,2}}\s*일{_WEEKDAY}"),  # the end of a range such as 15일(금)~17일(주일)
+    re.compile(r"\d{1,2}\s*일\s*\([^)]{1,4}\)"),  # a day with its weekday: 15일(수)부터 17일(금)까지
+    re.compile(r"\d+\s*박\s*\d+\s*일"),  # 2박 3일
     re.compile(_TIME),
     re.compile(r"\d{2,3}-\d{3,4}-\d{4}"),  # phone numbers
     re.compile(r"[\d,.]+\s*(원|명|개|회|팀|분|초|시간|주|%)"),
 ]
+# A source line that ends one of these is a finished statement: "…환영합니다", "…해 주세요", "…있다".
+_FINAL_ENDING = re.compile(r"(니다|[습입됩합십]니까|(?<![보마바])다|(?<![필중주수])요|죠|시오)$")
+_TRAILING_MARKS = re.compile(r"[\s.!?…)\]}>\"'”’」』\u2600-\u27bf\U0001f300-\U0001faff]+$")
+# Words a line can end with when the sentence carries on: particles, connective and adnominal endings.
+_OPEN_ENDINGS = (
+    "이", "가", "을", "를", "은", "는", "의", "에", "로", "와", "과", "도", "만", "께", "고", "며", "면", "서",
+    "니", "데", "때", "및", "할", "될", "실", "던", "릴", "갈", "올", "볼", "줄", "까지", "부터", "처럼", "보다",
+    "마다", "또는", "그리고", "하여", "위해", "통해", "대해", "따라",
+)
+_TIME_WORDS = re.compile(r"\d|요일|주일|오전|오후|저녁|아침|새벽|오늘|내일|이번|다음")
 BRACKET_PAIRS = {"(": ")", "<": ">", "[": "]", "「": "」", "『": "』", "“": "”"}
 CONNECTIVE_ENDINGS = ("니", "고", "며", "면", "서", "데", "지만", "므로", "도록", "려고", "는데")
 
@@ -67,7 +104,8 @@ class AdItem:
     index: int
     title: str
     body_lines: list[str] = field(default_factory=list)
-    image_request: bool = False
+    image_request: bool = False  # "첨부한 이미지 띄워주세요": the item is shown as its picture
+    qr_request: bool = False  # "QR코드 화면에 띄워주세요": the item's text slide gets its QR code
     paras: list[AdPara] = field(default_factory=list)
 
 
@@ -127,14 +165,43 @@ def _clean_title(title: str) -> str:
     return re.sub(r"\s+", " ", title).strip()
 
 
+def display_request(line: str) -> str:
+    """"image" for a note asking to show the item's picture, "qr" for one asking to show its QR code, else "".
+
+    Either way the note is for the people running the slides, so it is not shown.
+    """
+    words = URL.sub(" ", line)
+    if not _asks_to_display(words) or ELSEWHERE.search(words):
+        return ""
+    if QR_WORD.search(words):
+        return "qr"
+    return "image" if IMAGE_NOUN.search(words) else ""
+
+
+def _asks_to_display(words: str) -> bool:
+    for m in DISPLAY_VERB.finditer(words):
+        verb = m.group(1).rstrip(".,!?~…)]}」』'\"")
+        if _ADNOMINAL.fullmatch(verb) and not _MODAL_NOUN.match(m.group(2) or ""):
+            continue  # describes a noun, as in "띄워 주시는 QR코드로 신청해 주세요"
+        return True
+    return False
+
+
+def is_image_request(line: str) -> bool:
+    return display_request(line) == "image"
+
+
 def _build_paras(item: AdItem) -> None:
     lines = list(item.body_lines)
     kept: list[str] = []
     for line in lines:
-        if IMAGE_REQUEST.search(line):
+        request = display_request(line)
+        if request == "image":
             item.image_request = True
-            continue
-        kept.append(line)
+        elif request == "qr":
+            item.qr_request = True
+        else:
+            kept.append(line)
     paras: list[AdPara] = []
     prose: list[str] = []
     last_list: AdPara | None = None
@@ -161,6 +228,8 @@ def _build_paras(item: AdItem) -> None:
             continue
         last_list = None
         prose.append(s)
+        if ends_statement(s) or (len(prose) == 1 and is_heading(s)):
+            flush_prose()
     flush_prose()
     item.paras = paras
 
@@ -169,19 +238,56 @@ def _continues_list(prev: str, line: str) -> bool:
     return line[0] in "(~※→)" or prev.rstrip().endswith(("~", ",", "/", "·", "-", "→"))
 
 
+def ends_statement(line: str) -> bool:
+    """Whether a source line finishes a statement, so the next line starts a new paragraph.
+
+    Announcements often leave out the final period ("…준비 바랍니다", "…해 주세요"). A line that stops
+    mid-sentence ("…공영주차장(시청, 도서관)을", "…가지고 오실 때") carries on into the next one.
+    """
+    core = _TRAILING_MARKS.sub("", line)
+    if not core or core.endswith((",", "~", "/", "·", "-", ":")):
+        return False
+    return bool(_FINAL_ENDING.search(core))
+
+
+def is_heading(line: str) -> bool:
+    """A short label on a line of its own, such as "참여 방법"."""
+    words = line.split()
+    if not 1 <= len(words) <= 3 or len(line) > 16 or re.search(r"[.,:;~/·\-→(]$", line):
+        return False
+    last = words[-1]
+    return not last.endswith(_OPEN_ENDINGS) and not _TIME_WORDS.search(last) and not ends_statement(line)
+
+
+def _sentence_ends(line: str) -> list[re.Match[str]]:
+    """Where a sentence ends inside a line: after . ! ? and a space, but not inside 2026. 12. 20."""
+    dates = [(m.start(), m.end()) for m in DOTTED_DATE.finditer(line)]
+    return [m for m in SENTENCE_END.finditer(line) if not any(s <= m.start() - 1 < e for s, e in dates)]
+
+
+def _ends_with_stop(piece: str) -> bool:
+    if not re.search(r"[.!?。]$", piece):
+        return False
+    return not any(m.end() == len(piece) and piece.endswith(".") for m in DOTTED_DATE.finditer(piece))
+
+
 def _split_sentences(lines: list[str]) -> list[AdPara]:
     """Join prose lines and make one paragraph per sentence, remembering the source breaks."""
     out: list[AdPara] = []
     current: list[str] = []
     for line in lines:
-        pieces = SENTENCE_END.split(line)
+        cuts = _sentence_ends(line)
+        pieces, start = [], 0
+        for m in cuts:
+            pieces.append(line[start : m.start()])
+            start = m.end()
+        pieces.append(line[start:])
         for i, piece in enumerate(pieces):
             piece = piece.strip()
             if not piece:
                 continue
             current.append(piece)
-            ends_sentence = i < len(pieces) - 1 or re.search(r"[.!?。]$", piece)
-            if ends_sentence:
+            if i < len(pieces) - 1 or _ends_with_stop(piece):
                 out.append(AdPara("prose", current))
                 current = []
     if current:
@@ -204,8 +310,20 @@ def wrap_text(text: str, capacity_em: float, source_breaks: set[int] | None = No
         return []
     if estimate_em(text, GIMPO) <= capacity_em:
         return [text]
-    breaks = _break_candidates(text, source_breaks or set())
-    nodes = [_Break(0, 0, 0.0)] + breaks + [_Break(len(text), len(text), 0.0)]
+    nodes = _break_nodes(text, source_breaks or set())
+    path = _wrap_path(text, nodes, capacity_em)
+    if path is None:
+        return [text]
+    return [text[nodes[i].start : nodes[k].end].strip() for i, k in zip(path, path[1:])]
+
+
+def _break_nodes(text: str, source_breaks: set[int]) -> list[_Break]:
+    """The places a line may end, with the start and end of the text as the first and last."""
+    return [_Break(0, 0, 0.0)] + _break_candidates(text, source_breaks) + [_Break(len(text), len(text), 0.0)]
+
+
+def _wrap_path(text: str, nodes: list[_Break], capacity_em: float) -> list[int] | None:
+    """The cheapest line breaks as node indices, first and last node included (None if there are none)."""
     n = len(nodes)
     best: list[tuple[float, int]] = [(0.0, -1)] + [(float("inf"), -1)] * (n - 1)
     for k in range(1, n):
@@ -231,15 +349,13 @@ def wrap_text(text: str, capacity_em: float, source_breaks: set[int] | None = No
                 cost += 5.0  # avoid a one-word last line
             if cost < best[k][0]:
                 best[k] = (cost, i)
-    lines: list[str] = []
-    k = n - 1
-    while k > 0:
-        i = best[k][1]
+    path = [n - 1]
+    while path[-1] > 0:
+        i = best[path[-1]][1]
         if i < 0:
-            return [text]
-        lines.append(text[nodes[i].start : nodes[k].end].strip())
-        k = i
-    return list(reversed(lines))
+            return None
+        path.append(i)
+    return list(reversed(path))
 
 
 def _break_candidates(text: str, source_breaks: set[int]) -> list[_Break]:
@@ -267,7 +383,7 @@ def _space_penalty(prev_word: str, next_char: str) -> float:
         return 4.0
     last = prev_word[-1]
     if last in ".!?。":
-        return 0.0
+        return 4.0 if re.search(r"\d\.$", prev_word) else 0.0  # "12." is part of a date, not a sentence end
     if last == "/":
         return 0.0
     if next_char == "~":
@@ -390,17 +506,21 @@ def layout_item(item: AdItem, title: str, qr: Attachment | None) -> tuple[list[A
     qr_para = _qr_para(paras) if qr else -1
     best = best_grouping(paras, qr_para)
     if best is None:
-        # A single paragraph is too long even at 32 pt: one slide per paragraph, smallest size.
+        # A paragraph too long for one slide even at 32 pt: cut just that paragraph into slide-sized
+        # pieces at natural line breaks, then lay everything out as usual.
+        paras = split_long_paras(paras, qr_para)
+        qr_para = _qr_para(paras) if qr else -1
+        best = best_grouping(paras, qr_para)
+        issues.append(f"광고 '{item.title}': 문단이 길어 여러 장으로 나눴습니다. 확인해 주세요.")
+    if best is None:  # still no fit (an unbreakable run of text): one paragraph per slide, smallest size
+        size, per = BODY_SIZES[-1], _max_lines(BODY_SIZES[-1])
         slides = []
-        for p in paras:
-            wrapped = wrap_para(p, BODY_SIZES[-1], False)
-            for i in range(0, len(wrapped), _max_lines(BODY_SIZES[-1])):
-                slides.append(
-                    AdSlideLayout(title, [wrapped[i : i + _max_lines(BODY_SIZES[-1])]], BODY_SIZES[-1], None, item.index)
-                )
-        if qr and slides:
-            slides[0].qr = qr
-        issues.append(f"광고 '{item.title}': 문단이 너무 길어 32pt로 줄이고 여러 장으로 나눴습니다. 확인해 주세요.")
+        for k, p in enumerate(paras):
+            wrapped = wrap_para(p, size, k == qr_para)
+            for i in range(0, len(wrapped), per):
+                slides.append(AdSlideLayout(title, [wrapped[i : i + per]], size, qr if k == qr_para and i == 0 else None,
+                                            item.index))
+        issues.append(f"광고 '{item.title}': 본문이 슬라이드에 다 들어가지 않을 수 있습니다. 확인해 주세요.")
         return slides, issues
     slides = [
         AdSlideLayout(title=title, paragraphs=wrapped, size=size, qr=qr if start <= qr_para < end else None,
@@ -413,9 +533,90 @@ def layout_item(item: AdItem, title: str, qr: Attachment | None) -> tuple[list[A
     return slides, issues
 
 
+def split_long_paras(paras: list[AdPara], qr_para: int = -1) -> list[AdPara]:
+    """Cut each paragraph that can't fit on one slide into pieces that each fit on a slide at 37 pt.
+
+    A sentence is cut where a reader would pause (see _cut_prose). A list item, or a sentence with
+    no workable cut, is cut between its lines as evenly as possible.
+    """
+    out: list[AdPara] = []
+    per = _max_lines(BODY_SIZES[0])
+    for k, p in enumerate(paras):
+        qr = k == qr_para
+        if _fit_group([p], qr) is not None:
+            out.append(p)
+            continue
+        pieces = _cut_prose(p, qr) if p.kind == "prose" else None
+        if pieces is None:
+            lines = wrap_para(p, BODY_SIZES[0], qr)
+            count = -(-len(lines) // per)
+            step = -(-len(lines) // count)
+            pieces = [
+                AdPara(p.kind, [" ".join(lines[i : i + step])] if p.kind == "prose" else lines[i : i + step])
+                for i in range(0, len(lines), step)
+            ]
+        out.extend(pieces)
+    return out
+
+
+def _cut_prose(para: AdPara, qr: bool) -> list[AdPara] | None:
+    """Cut a sentence too long for one slide into pieces of at most five lines at 37 pt, one per slide.
+
+    A slide that ends mid-phrase ("…오후 체육" | "대회와 …") reads worse than one more slide, so each cut
+    goes where a reader pauses: the author's own line break, a sentence end, a comma, a connective
+    ending (~며, ~고), never inside a date or brackets, even if that takes another slide. An extra
+    slide costs what it costs in best_grouping (10); a cut costs 6 × its line-break penalty squared
+    (about 96 mid-phrase, 13.5 after ~며, 6 after a comma, 0 at a sentence end); even pieces break ties.
+    """
+    per = _max_lines(BODY_SIZES[0])
+    lines = [ln for ln in (re.sub(r"\s+", " ", x).strip() for x in para.lines) if ln]
+    text = " ".join(lines)
+    source_breaks: set[int] = set()
+    pos = 0
+    for ln in lines[:-1]:
+        pos += len(ln)
+        source_breaks.add(pos)
+        pos += 1
+    nodes = _break_nodes(text, source_breaks)
+    last = len(nodes) - 1
+    line_ends = set(_wrap_path(text, nodes, ad_body_capacity_em(BODY_SIZES[0], qr)) or ())
+    cands = [k for k in range(len(nodes)) if k in (0, last) or k in line_ends or nodes[k].penalty <= 2.0]
+
+    def piece(a: int, b: int) -> AdPara:
+        start, end = nodes[a].start, nodes[b].end
+        cuts = [start] + sorted(x for x in source_breaks if start < x < end) + [end]
+        return AdPara("prose", [f for f in (text[x:y].strip() for x, y in zip(cuts, cuts[1:])) if f])
+
+    best: dict[int, tuple[float, int]] = {0: (0.0, -1)}
+    for bi in range(1, len(cands)):
+        b = cands[bi]
+        for a in reversed(cands[:bi]):
+            if a not in best:
+                continue
+            n = len(wrap_para(piece(a, b), BODY_SIZES[0], qr))
+            if n > per:
+                break  # starting further back only makes the piece longer
+            cut = 6.0 * nodes[b].penalty ** 2 if b != last else 0.0
+            cost = best[a][0] + 10.0 + cut + 0.2 * (per - n) ** 2
+            if cost < best.get(b, (float("inf"), -1))[0]:
+                best[b] = (cost, a)
+    if last not in best:
+        return None
+    path = [last]
+    while path[-1] != 0:
+        path.append(best[path[-1]][1])
+    path.reverse()
+    return [piece(a, b) for a, b in zip(path, path[1:])]
+
+
 def _qr_para(paras: list[AdPara]) -> int:
     """The paragraph whose slide gets the QR code: the first one that mentions it, else the first."""
-    return next((i for i, p in enumerate(paras) if QR_HINT.search(p.text)), 0)
+    return next((i for i, p in enumerate(paras) if _mentions(QR_HINT, p)), 0)
+
+
+def _mentions(rx: re.Pattern[str], para: AdPara) -> bool:
+    """Whether the paragraph's words match, leaving out web addresses (a form link can contain "Qr")."""
+    return bool(rx.search(URL.sub(" ", para.text)))
 
 
 def best_grouping(paras: list[AdPara], qr_para: int = -1) -> list[tuple[int, int, float, list[list[str]]]] | None:
@@ -487,62 +688,94 @@ def _match_score(caption: str, title: str) -> int:
     return sum(len(w) for w in _keywords(caption) if w in t)
 
 
+def _title_groups(items: list[AdItem]) -> list[list[AdItem]]:
+    """Text items in order, with an item whose title repeats the one before it (a deliberate split) grouped."""
+    groups: list[list[AdItem]] = []
+    for it in items:
+        if groups and groups[-1][0].title == it.title:
+            groups[-1].append(it)
+        else:
+            groups.append([it])
+    return groups
+
+
+def _qr_target(group: list[AdItem]) -> AdItem:
+    """The part of a split item that gets the QR code: the one that asks for it or mentions QR, 링크 or 신청,
+    else the first."""
+    return next((it for it in group if it.qr_request), None) or next((it for it in group if _wants_qr(it)), group[0])
+
+
+def _wants_qr(item: AdItem) -> bool:
+    return item.qr_request or any(_mentions(QR_HINT, p) for p in item.paras)
+
+
+def _mentions_qr(item: AdItem) -> bool:
+    return item.qr_request or any(_mentions(QR_WORD, p) for p in item.paras)
+
+
 def assign_images(items: list[AdItem], images: list[Attachment]) -> tuple[dict[int, Attachment], dict[int, Attachment], list[str]]:
+    """Which QR code goes with which text item, and which picture with which "이미지 띄워주세요" item.
+
+    1. An image item takes the picture whose caption names it, whatever its shape (posters can be square).
+    2. A captioned square is a QR code for the item its caption names.
+    3. An image item still without a picture takes the next wide one, uncaptioned first.
+    4. An uncaptioned square goes to the one item asking for 신청/링크/QR, else to an image item still
+       without a picture. Anything left over is reported.
+    """
     issues: list[str] = []
-    usable = [im for im in images if im.status == "downloaded"]
-    squares = [im for im in usable if im.is_square]
-    others = [im for im in usable if not im.is_square]
+    remaining = [im for im in images if im.status == "downloaded"]
     qr_by_item: dict[int, Attachment] = {}
     img_by_item: dict[int, Attachment] = {}
-    text_items = [it for it in items if not it.image_request]
+    groups = _title_groups([it for it in items if not it.image_request])
     image_items = [it for it in items if it.image_request]
 
-    def first_of_title(candidates: list[AdItem]) -> dict[str, AdItem]:
-        seen: dict[str, AdItem] = {}
-        for it in candidates:
-            seen.setdefault(it.title, it)
-        return seen
+    def take(im: Attachment) -> Attachment:
+        remaining.remove(im)
+        return im
 
-    # QR codes: matched by caption keyword; uncaptioned ones go to the one item that asks for 신청/링크/QR.
-    for im in squares:
-        best_item, best_score = None, 0
-        for it in first_of_title(text_items).values():
-            score = _match_score(im.caption, it.title) if im.caption else 0
-            if score > best_score and it.index not in qr_by_item:
-                best_item, best_score = it, score
-        if best_item is None and not im.caption:
-            wanting = [
-                it for it in first_of_title(text_items).values()
-                if it.index not in qr_by_item and any(QR_HINT.search(p.text) for p in it.paras)
-            ]
-            if len(wanting) == 1:
-                best_item = wanting[0]
-                issues.append(f"캡션 없는 QR 이미지 '{im.name}' 를 '{best_item.title}' 에 넣었습니다. 맞는지 확인해 주세요.")
-        if best_item is None:
-            issues.append(f"QR 이미지 '{im.name}' (캡션: '{im.caption or '없음'}') 에 맞는 광고를 찾지 못해 넣지 않았습니다.")
-            continue
-        qr_by_item[best_item.index] = im
-    # Full-screen images: caption match first, then in order.
-    remaining = list(others)
+    def has_qr(group: list[AdItem]) -> bool:
+        return any(it.index in qr_by_item for it in group)
+
     for it in image_items:
-        match = max(remaining, key=lambda im: _match_score(im.caption, it.title), default=None)
-        if match is not None and match.caption and _match_score(match.caption, it.title) > 0:
-            img_by_item[it.index] = match
-            remaining.remove(match)
+        scored = [(_match_score(im.caption, it.title), not im.is_square, -n, im) for n, im in enumerate(remaining)]
+        best = max(scored, key=lambda x: x[:3], default=None)
+        if best is not None and best[0] > 0:
+            img_by_item[it.index] = take(best[3])
+    for im in [im for im in remaining if im.is_square and im.caption]:
+        scored = [(_match_score(im.caption, g[0].title), -n, g) for n, g in enumerate(groups) if not has_qr(g)]
+        best = max(scored, key=lambda x: x[:2], default=None)
+        if best is not None and best[0] > 0:
+            qr_by_item[_qr_target(best[2]).index] = take(im)
     for it in image_items:
         if it.index in img_by_item:
             continue
-        uncaptioned = [im for im in remaining if not im.caption] or remaining
-        if uncaptioned:
-            img_by_item[it.index] = uncaptioned[0]
-            remaining.remove(uncaptioned[0])
-        else:
+        wide = [im for im in remaining if not im.is_square]
+        pick = next((im for im in wide if not im.caption), wide[0] if wide else None)
+        if pick is not None:
+            img_by_item[it.index] = take(pick)
+    for im in [im for im in remaining if im.is_square and not im.caption]:
+        wanting = [g for g in groups if not has_qr(g) and any(_wants_qr(it) for it in g)]
+        if len(wanting) == 1:
+            target = _qr_target(wanting[0])
+            qr_by_item[target.index] = take(im)
+            issues.append(f"캡션 없는 QR 이미지 '{im.name}' 를 '{target.title}' 에 넣었습니다. 맞는지 확인해 주세요.")
+            continue
+        lacking = [it for it in image_items if it.index not in img_by_item]
+        if lacking:
+            img_by_item[lacking[0].index] = take(im)
+            issues.append(f"캡션 없는 정사각형 이미지 '{im.name}' 를 '{lacking[0].title}' 의 화면 이미지로 넣었습니다. "
+                          "맞는지 확인해 주세요.")
+    for it in image_items:
+        if it.index not in img_by_item:
             issues.append(f"광고 '{it.title}': 띄울 이미지가 카드에 없습니다.")
     for im in remaining:
-        issues.append(f"광고 카드의 이미지 '{im.name}' 는 어떤 항목에도 쓰이지 않았습니다.")
-    for it in text_items:
-        if it.index not in qr_by_item and any(re.search(r"QR|큐알", p.text, re.IGNORECASE) for p in it.paras):
-            issues.append(f"광고 '{it.title}': 본문에 QR 언급이 있지만 QR 이미지가 없습니다.")
+        if im.is_square:
+            issues.append(f"QR 이미지 '{im.name}' (캡션: '{im.caption or '없음'}') 에 맞는 광고를 찾지 못해 넣지 않았습니다.")
+        else:
+            issues.append(f"광고 카드의 이미지 '{im.name}' 는 어떤 항목에도 쓰이지 않았습니다.")
+    for g in groups:
+        if not has_qr(g) and any(_mentions_qr(it) for it in g):
+            issues.append(f"광고 '{g[0].title}': 본문에 QR 언급이 있지만 QR 이미지가 없습니다.")
     return qr_by_item, img_by_item, issues
 
 
@@ -606,8 +839,11 @@ __all__ = [
     "AdsResult",
     "assign_images",
     "build_ads",
+    "display_request",
+    "is_image_request",
     "layout_item",
     "parse_ads",
     "shorten_title",
+    "split_long_paras",
     "wrap_text",
 ]

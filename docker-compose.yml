@@ -5,6 +5,7 @@ services:
     image: abad-deck-builder:latest
     env_file: .env
     ports:
+      # host:container. The container side is ABAD_PORT (8000 unless .env sets it).
       # Put "127.0.0.1:8000:8000" here instead when a reverse proxy (Caddy, nginx, a tunnel) sits in front.
       - "8000:8000"
     volumes:

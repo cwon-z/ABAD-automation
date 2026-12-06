@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ..config import Settings, notion_page_id
 from ..dates import title_date_patterns
-from ..model import AdCard, Attachment, Cue, ServiceData, Song, SongCard
+from ..model import AdCard, Attachment, Cue, ServiceData, Song, SongCard, title_key
 from .client import NotionError, NotionPublicClient
 from .records import RecordMap, block_text, mentioned_page_ids, plain_text, property_text
 
@@ -19,11 +19,26 @@ log = logging.getLogger(__name__)
 
 HEADING_TYPES = {"header", "sub_header", "sub_sub_header"}  # a song: "1번곡 제목" (H1–H3)
 SUBHEADING_TYPES = {"header_4"}  # 전달사항 / 첨부파일 (these are recognised by name at any level)
-TEMPLATE_PLACEHOLDERS = (
-    "아바드에 전달하실 사항을 작성해주세요",
-    "txt 파일을 넣으시거나",
-    "이미지를 캡처하여 첨부해주세요",
+# The card template's instructions. They are real text in the card (not Notion placeholder text), so
+# whatever a leader types next to them in the same block must be kept.
+TEMPLATE_TEXT = re.compile(
+    r"아바드에\s*전달하실\s*사항을\s*작성해\s*주세요[.!]?"
+    r"|(<\s*가사\s*>\s*)?txt\s*파일을\s*넣으시거나,?(\s*텍스트로\s*작성해\s*주세요[.!]?)?"
+    r"|(<\s*악보\s*>\s*)?이미지를\s*캡처하여\s*첨부해\s*주세요[.!]?",
+    re.IGNORECASE,
 )
+
+
+def strip_template(text: str) -> str:
+    """A text block without the template's instructions; lines without them are kept as they are."""
+    lines = []
+    for line in text.split("\n"):
+        if TEMPLATE_TEXT.search(line):
+            line = TEMPLATE_TEXT.sub("", line).strip()
+            if not line:
+                continue
+        lines.append(line)
+    return "\n".join(lines).strip("\n")
 
 
 def notion_url(page_id: str) -> str:
@@ -123,23 +138,28 @@ def cue_song_titles(content: str) -> list[str]:
     return numbered or [m.group(1) for m in _QUOTED.finditer(content)]
 
 
-def _title_key(title: str) -> str:
-    return re.sub(r"[\W_]+", "", title).lower()
-
-
 def check_cue_songs(cue: Cue | None, card: SongCard | None, label: str) -> list[str]:
-    """Compare the songs the 큐시트 lists with the song headings on the card; return issues to report."""
+    """Compare the songs the 큐시트 lists with the song headings on the card; return issues to report.
+
+    A song the 큐시트 lists but the card lacks is worded "…없습니다", so the report files it under
+    missing; other differences are warnings.
+    """
     if cue is None or card is None or not card.songs:
         return []
     listed = cue_song_titles(cue.content)
     if not listed:
         return []
     on_card = [song.title for song in card.songs]
-    if len(listed) != len(on_card):
-        return [(f"큐시트 '{label}' 줄에는 {len(listed)}곡({', '.join(listed)}), "
-                 f"'{card.title}' 카드에는 {len(on_card)}곡({', '.join(on_card)})이 있습니다. 카드 기준으로 만들었습니다.")]
+    counts = f"(큐시트 {len(listed)}곡: {', '.join(listed)} / 카드 {len(on_card)}곡: {', '.join(on_card)})"
+    if len(listed) > len(on_card):
+        keys = {title_key(t) for t in on_card}
+        absent = [t for t in listed if title_key(t) not in keys] or listed[len(on_card):]
+        return [f"큐시트 '{label}' 줄의 곡 {', '.join(repr(t) for t in absent)} 이(가) '{card.title}' 카드에 없습니다. "
+                f"카드에 있는 곡만 넣었습니다 {counts}."]
+    if len(listed) < len(on_card):
+        return [f"'{card.title}' 카드에는 큐시트 '{label}' 줄보다 곡이 많습니다. 카드 기준으로 만들었습니다 {counts}."]
     return [f"큐시트 '{label}' {i}번째 곡 '{a}'이(가) 카드의 '{b}'와(과) 다릅니다. 카드 기준으로 만들었습니다."
-            for i, (a, b) in enumerate(zip(listed, on_card), 1) if _title_key(a) != _title_key(b)]
+            for i, (a, b) in enumerate(zip(listed, on_card), 1) if title_key(a) != title_key(b)]
 
 
 # -- cue sheet ---------------------------------------------------------------------------
@@ -286,7 +306,8 @@ def _load_song_card(
         if song is None:
             continue
         if kind == "text":
-            if any(p in text for p in TEMPLATE_PLACEHOLDERS):
+            text = strip_template(text)
+            if not text.strip():
                 continue
             if section == "notes":
                 song.delivery_note = (song.delivery_note + "\n" + text).strip()
@@ -420,7 +441,7 @@ def _download(
         return
     try:
         data = client.download(att.source, att.block_id, image=att.kind == "image")
-    except NotionError as exc:
+    except Exception as exc:  # noqa: BLE001 - one bad attachment must not stop the week's run
         att.status = f"failed: {exc}"
         svc.issues.append(f"{where}: '{att.name}' 다운로드 실패 ({exc}).")
         return

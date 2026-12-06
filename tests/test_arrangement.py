@@ -1,3 +1,4 @@
+import pytest
 from conftest import ARRANGEMENT_A, LYRICS_A
 
 from abad.arrangement import ArrItem, Arrangement, fallback_arrangement, validate_and_repair
@@ -71,3 +72,44 @@ def test_junk_values_are_tolerated():
     arr = Arrangement.from_dict({"intro": {"bars": "4.0"}, "items": [{"type": "LYRICS", "stanza": "2"}, "x", None]})
     assert arr.intro_bars == 4
     assert kinds(arr) == ["lyrics:2"]
+
+
+# -- review fixes ---------------------------------------------------------------------------------------
+def test_fallback_follows_repeat_marks_and_says_so():
+    stanzas = parse_lyrics("가나다\n라마바\n\n후렴 노래\n함께 불러 x2\n\n끝 노래").stanzas
+    arr = validate_and_repair(fallback_arrangement(stanzas, "악보 없음"), stanzas)
+    assert kinds(arr) == ["lyrics:1", "lyrics:2", "lyrics:2", "lyrics:3"]
+    assert len(arr.added_repeats) == 1 and "반복 표시에 따라" in arr.added_repeats[0]
+
+
+def test_fallback_puts_an_interlude_at_a_break_label():
+    stanzas = parse_lyrics("가나다\n라마바\n\n간주\n\n후렴 노래\n함께 불러\n\n[Interlude]\n\n끝 노래").stanzas
+    arr = validate_and_repair(fallback_arrangement(stanzas, "악보 없음"), stanzas)
+    assert kinds(arr) == ["lyrics:1", "interlude", "lyrics:2", "interlude", "lyrics:3"]
+    assert all(it.section == "" for it in arr.items if it.type == "lyrics")
+
+
+@pytest.mark.parametrize("data", ["Int(8)", ["lyrics"], 8, None, {"items": "1,2,3"}])
+def test_malformed_arrangements_are_refused_with_a_clear_error(data):
+    with pytest.raises(ValueError):
+        Arrangement.from_dict(data)
+
+
+def test_odd_fields_in_an_arrangement_are_tolerated():
+    arr = Arrangement.from_dict({"intro": 8, "sheet_notes": "한 줄 메모", "warnings": 3})
+    assert arr.intro_bars == 0 and arr.items == [] and arr.sheet_notes == ["한 줄 메모"] and arr.warnings == []
+    arr = validate_and_repair(arr, STANZAS)  # no items: every stanza in order
+    assert kinds(arr) == ["lyrics:1", "lyrics:2", "lyrics:3", "lyrics:4", "lyrics:5"]
+
+
+def _outro_before_last_lyric(source, section=""):
+    items = [ArrItem("lyrics", 1), ArrItem("lyrics", 2), ArrItem("lyrics", 3),
+             ArrItem("outro", bars=4, section=section), ArrItem("lyrics", 4), ArrItem("lyrics", 5)]
+    return validate_and_repair(Arrangement(source=source, items=items), STANZAS)
+
+
+def test_an_outro_sung_over_afterwards_is_kept_when_written_by_hand_or_read_as_outro():
+    expected = ["lyrics:1", "lyrics:2", "lyrics:3", "outro", "lyrics:4", "lyrics:5"]
+    assert kinds(_outro_before_last_lyric("override")) == expected
+    assert kinds(_outro_before_last_lyric("ai", section="Outro")) == expected
+    assert kinds(_outro_before_last_lyric("ai"))[3] == "interlude"  # no sign it's really the outro

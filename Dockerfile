@@ -40,11 +40,13 @@ RUN set -eux; \
 
 USER abad
 VOLUME ["/data"]
+ENV ABAD_PORT=8000
 EXPOSE 8000
 
+# Probes the port in ABAD_PORT, the same variable `serve` listens on: change the port there, not with --port.
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
-    CMD ["python", "-c", "import sys, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); sys.exit(0 if o.open('http://127.0.0.1:8000/healthz', timeout=8).status == 200 else 1)"]
+    CMD ["python", "-c", "import os, sys, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); url = 'http://127.0.0.1:%s/healthz' % (os.environ.get('ABAD_PORT', '').strip() or '8000'); sys.exit(0 if o.open(url, timeout=8).status == 200 else 1)"]
 
 # `docker run … abad-deck-builder run --date 2026-12-06` builds one deck and exits instead.
 ENTRYPOINT ["python", "-m", "abad"]
-CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["serve", "--host", "0.0.0.0"]

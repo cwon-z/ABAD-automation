@@ -4,9 +4,16 @@ deck can be rebuilt later without Notion."""
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, get_args, get_origin, get_type_hints
+
+
+def title_key(title: str) -> str:
+    """A song title for matching: without a "N번곡" prefix, spaces, punctuation or letter case."""
+    title = re.sub(r"^\s*\d+\s*번\s*곡\s*[.:)\-]?\s*", "", str(title))
+    return re.sub(r"[\W_]+", "", title).lower()
 
 
 @dataclass

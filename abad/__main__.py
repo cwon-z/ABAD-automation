@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -22,7 +23,7 @@ def main(argv: list[str] | None = None) -> int:
 
     serve = sub.add_parser("serve", help="run the HTTP API")
     serve.add_argument("--host", default="0.0.0.0")
-    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--port", type=int, help="default: ABAD_PORT, else 8000")
 
     fetch = sub.add_parser("fetch", help="only read Notion and save service.json")
     fetch.add_argument("--date", help="service date YYYY-MM-DD (default: the coming Sunday)")
@@ -49,11 +50,15 @@ def main(argv: list[str] | None = None) -> int:
         if not settings.api_token and not settings.allow_no_auth:
             print("Set ABAD_API_TOKEN (or ABAD_ALLOW_NO_AUTH=1 on a private network) before serving.", file=sys.stderr)
             return 2
+        port = args.port if args.port is not None else env_port()
+        if port is None:
+            print("ABAD_PORT must be a port number from 1 to 65535.", file=sys.stderr)
+            return 2
         import uvicorn
 
         from .server import create_app
 
-        uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level="info")
+        uvicorn.run(create_app(settings), host=args.host, port=port, log_level="info")
         return 0
 
     if args.command == "fetch":
@@ -87,6 +92,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"deck:       {result.deck_path}")
     print(f"report:     {result.run_dir / 'report.md'}")
     return 0 if result.status != "failed" else 1
+
+
+def env_port() -> int | None:
+    """The port from ABAD_PORT (8000 if unset), or None if it is not a port number.
+
+    The Docker image's health check reads ABAD_PORT too, so change the port there, not with --port.
+    """
+    raw = os.environ.get("ABAD_PORT", "").strip() or "8000"
+    try:
+        port = int(raw)
+    except ValueError:
+        return None
+    return port if 1 <= port <= 65535 else None
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from __future__ import annotations
 import http.client
 import json
 import logging
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -63,6 +64,8 @@ class NotionPublicClient:
                     time.sleep(min(delay, 30))
                     continue
                 raise NotionError(f"HTTP {exc.code} from {_short(url)}") from exc
+            except (http.client.InvalidURL, ValueError) as exc:  # a malformed link: retrying can't help
+                raise NotionError(f"invalid address {_short(url)}: {exc}") from exc
             except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
                 # Connection problems, timeouts, and answers cut off part-way.
                 last_error = exc
@@ -182,9 +185,14 @@ class NotionPublicClient:
 
 
 def _encode_url(url: str) -> str:
+    """Percent-encode what may not appear in a request line (spaces, non-ASCII), keeping existing escapes."""
     parts = urllib.parse.urlsplit(url)
     path = urllib.parse.quote(urllib.parse.unquote(parts.path), safe="/%")
-    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+    query, fragment = (_UNSAFE.sub(lambda m: urllib.parse.quote(m.group()), x) for x in (parts.query, parts.fragment))
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, fragment))
+
+
+_UNSAFE = re.compile(r"[^\x21-\x7e]")
 
 
 def _short(url: str) -> str:

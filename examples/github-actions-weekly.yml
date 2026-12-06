@@ -27,7 +27,7 @@ jobs:
           ABAD_API_TOKEN: ${{ secrets.ABAD_API_TOKEN }}
           SERVICE_DATE: ${{ inputs.date }}
           ABAD_OUT: out
-        run: scripts/trigger.sh "$SERVICE_DATE"
+        run: bash scripts/trigger.sh "$SERVICE_DATE"  # bash: works even if the file lost its executable bit
       - name: Keep the deck and report for 14 days
         uses: actions/upload-artifact@v4
         with:

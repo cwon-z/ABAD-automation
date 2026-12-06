@@ -142,7 +142,7 @@ def to_markdown(rep: Report) -> str:
         out.append(f"**{s['title']}** — form: `{s['form'] or '(not read)'}`")
         for n in s["sheet_notes"]:
             out.append(f"  - {n}")
-    out += ["", "## Repeats added from the sheet", "", _bullets(rep.repeats_added)]
+    out += ["", "## Repeats added", "", _bullets(rep.repeats_added)]
     out += ["", "## Shortened 광고 titles", "",
             _bullets([f"{t['original']} → {t['shortened']}" for t in rep.shortened_titles])]
     out += ["", "## Missing lyrics, images or QR codes", "", _bullets(rep.missing)]

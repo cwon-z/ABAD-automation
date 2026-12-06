@@ -5,7 +5,8 @@ prompter, the 광고 slides and the 기도찬양 prompter, in the style of the r
 report of everything a person should check. It runs as a small HTTP service in Docker. Once a week
 something calls it, or it schedules itself.
 
-Only one step uses AI: reading the sheet music. Everything else is deterministic code.
+AI reads the sheet music, and shortens a 광고 title only when the rules can't make it fit. Everything
+else is deterministic code.
 
 ## What one run does
 
@@ -27,22 +28,26 @@ Only one step uses AI: reading the sheet music. Everything else is deterministic
    colours and positions:
    - Lyric text is sized so no line is wider than 11.6 in.
    - 광고 text is wrapped at natural points, never inside a date, time, phone number or amount.
-   - A long 광고 item is split over several slides before its text is shrunk.
-   - QR codes and full-screen posters are placed by their captions.
+   - A long 광고 item is split over several slides before its text is shrunk. A sentence too long
+     for one slide is cut where a reader would pause (a sentence end, a comma, ~며, ~고), not mid-phrase.
+   - QR codes and full-screen posters are placed by their captions. A note such as
+     `첨부한 이미지 띄워주세요` shows the item as its poster; `QR코드 띄워주세요` puts the QR code on
+     its text slide. Neither note appears on a slide.
    - A 광고 title too long for one line is shortened, first by rules and then, if needed, by Claude.
 4. **Checks the deck**: line widths, line counts, notes and QR size. It also renders preview contact
    sheets with LibreOffice.
 5. **Writes the report** (`report.md` and `report.json`). It covers:
    - each song with its key and form;
-   - repeats added from the sheet;
+   - repeats added (from the sheet, or from an `x2` in the lyrics when the sheet wasn't read);
    - shortened 광고 titles;
    - missing lyrics, images or QR codes;
    - songs the 큐시트 lists that don't match the card's song headings;
    - the other `[자막2]` items in the 큐시트 (BGM, videos, and so on);
    - warnings, QA results, and AI usage and cost.
 
-Without an API key, or with `ABAD_AI=0`, the deck is still built. An Interlude slide goes wherever
-the lyrics have a double blank line, and the report asks you to check those slides.
+Without an API key, or with `ABAD_AI=0`, the deck is still built from the lyrics alone. An
+Interlude slide goes wherever the lyrics have a double blank line or a `간주` label, a stanza marked
+`x2` is shown twice, and the report asks you to check those slides.
 
 ## Set up with Docker
 
@@ -97,16 +102,18 @@ Call it from any scheduler:
 ### Built-in schedule
 
 You can skip the external scheduler. Set `ABAD_WEEKLY_AT=SAT 21:00` (in `ABAD_TZ`, default
-Asia/Seoul) and the server starts the run itself every week. Remote triggers keep working.
+Asia/Seoul) and the server starts the run itself every week. Remote triggers keep working. A run
+is started only while the server is up: if it is down at that time, that week's run is skipped, and
+you can start it by hand with `POST /runs`.
 
 ### Notification
 
-Set `ABAD_NOTIFY_URL` to a Slack, Discord, Teams or n8n incoming webhook. After every run it gets a
-summary with:
+Set `ABAD_NOTIFY_URL` to a Slack, Discord or n8n incoming webhook, or any address that takes a
+JSON POST with a `text` field. After every run it gets a summary with:
 
 - the download links;
 - missing items;
-- repeats added from the sheet;
+- repeats added;
 - shortened titles;
 - the other `[자막2]` items.
 
@@ -157,9 +164,10 @@ The full list is in `.env.example`.
 | `ABAD_API_TOKEN` | – | Required for `serve`. Bearer token for the API. |
 | `ANTHROPIC_API_KEY` | – | Claude API key, for the sheet music. |
 | `ABAD_PUBLIC_BASE_URL` | – | Public address used in download links. |
-| `ABAD_NOTIFY_URL` | – | Webhook that receives a summary after each run. |
+| `ABAD_NOTIFY_URL` | – | Webhook (an `https://` address) that receives a summary after each run. |
 | `ABAD_WEEKLY_AT` | – | Built-in schedule, e.g. `SAT 21:00`. |
 | `ABAD_TZ` | `Asia/Seoul` | Time zone for dates and the schedule. |
+| `ABAD_PORT` | `8000` | Port the API listens on. The container's health check uses it too. |
 | `ABAD_AI` | `1` | `0` lays out songs from the lyrics only. |
 | `ABAD_MODEL` | `claude-opus-5-5` | Model for the sheet music. |
 | `ABAD_EFFORT` | `high` | `low` … `max`. Lower is cheaper. |
@@ -247,5 +255,5 @@ Code layout:
 
 - Nothing is ever written to Notion, and no Notion button is pressed.
 - Run folders (deck, report, the Notion data and files they used) live in the `/data` volume.
-- For each song, the sheet images, lyrics and 전달사항 are sent to the Claude API to be read. Nothing
-  else is.
+- For each song, the sheet images, lyrics and 전달사항 are sent to the Claude API to be read. A 광고
+  title that is still too long after the rule-based shortening is sent too. Nothing else is.

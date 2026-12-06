@@ -138,3 +138,82 @@ def test_weekly_schedule():
     assert next_weekly("SAT 21:00", friday) == datetime(2030, 3, 2, 21, 0, tzinfo=tz)
     just_after = datetime(2030, 3, 2, 21, 0, 1, tzinfo=tz)
     assert next_weekly("SAT 21:00", just_after) == datetime(2030, 3, 9, 21, 0, tzinfo=tz)
+
+
+# -- review fixes ---------------------------------------------------------------------------------------
+def test_times_out_of_range_are_refused_at_startup(settings):
+    for spec in ("SAT 24:00", "SUN 7:60"):
+        with pytest.raises(ValueError, match="00:00 to 23:59"):
+            parse_weekly(spec)
+        settings.weekly_at = spec
+        with pytest.raises(ValueError):
+            create_app(settings)
+
+
+def test_a_notify_url_without_https_is_refused_at_startup(settings):
+    settings.notify_url = "hooks.slack.com/services/T000/B000/XXXX"
+    with pytest.raises(ValueError, match="https://"):
+        create_app(settings)
+
+
+def test_a_notification_that_cannot_be_sent_does_not_fail_the_run(api, settings, monkeypatch):
+    sent = []
+
+    def broken(req, timeout):
+        sent.append(req)
+        raise OSError("connection refused")
+
+    settings.notify_url = "https://hooks.example.org/abad"
+    monkeypatch.setattr(server.urllib.request, "urlopen", broken)
+    res = api.post("/runs", headers=AUTH, json={"date": "2030-03-03", "ai": False, "render": False})
+    view = wait_done(api, res.json()["run_id"])
+    assert view["status"] == "warnings" and view["deck"]
+    deadline = time.monotonic() + 10
+    while not sent and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert sent and sent[0].get_header("User-agent", "").startswith("abad-deck-builder/")
+    # Even a malformed address only logs a warning.
+    settings.notify_url = "not a url"
+    server.notify(settings, run_pipeline(settings, "2030-03-03", fetch=fake_fetch(), use_ai=False, render=False))
+
+
+@pytest.mark.parametrize("header", ["Bearer é".encode("latin-1"), "Bearer 아바드".encode("utf-8")])
+def test_non_ascii_credentials_get_401_not_500(api, header):
+    assert api.get("/runs", headers={"Authorization": header}).status_code == 401
+    res = api.post("/runs", headers=AUTH, json={"date": "2030-03-03", "wait": True, "ai": False, "render": False})
+    run_id = res.json()["run_id"]
+    assert api.get(f"/runs/{run_id}/deck?key=é").status_code == 401
+
+
+def test_a_non_ascii_token_works(settings, monkeypatch):
+    settings.api_token = "아바드자막비밀번호"
+    monkeypatch.setattr(server, "run_pipeline", functools.partial(run_pipeline, fetch=fake_fetch()))
+    with TestClient(create_app(settings)) as client:
+        # curl sends the token's UTF-8 bytes as typed
+        assert client.get("/runs", headers={"Authorization": b"Bearer " + settings.api_token.encode()}).status_code == 200
+        assert client.get("/runs", headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+@pytest.mark.parametrize("env,port", [(None, 8000), ("", 8000), ("9123", 9123), (" 8765 ", 8765),
+                                      ("0", None), ("70000", None), ("http", None)])
+def test_serve_listens_on_abad_port(settings, monkeypatch, env, port):
+    """The Docker health check probes ABAD_PORT, so `serve` must listen there when --port is not given."""
+    import uvicorn
+
+    from abad.__main__ import main
+
+    monkeypatch.setenv("ABAD_API_TOKEN", TOKEN)
+    monkeypatch.setenv("ABAD_HUB_URL", "https://www.notion.so/" + "0" * 32)
+    monkeypatch.setenv("ABAD_DATA_DIR", str(settings.data_dir))
+    if env is None:
+        monkeypatch.delenv("ABAD_PORT", raising=False)
+    else:
+        monkeypatch.setenv("ABAD_PORT", env)
+    seen = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, host, port, log_level: seen.update(host=host, port=port))
+    code = main(["serve"])
+    if port is None:
+        assert code == 2 and not seen
+    else:
+        assert code == 0 and seen == {"host": "0.0.0.0", "port": port}
+        assert main(["serve", "--port", "8001"]) == 0 and seen["port"] == 8001  # an explicit --port still wins

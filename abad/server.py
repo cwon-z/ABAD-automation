@@ -79,19 +79,21 @@ class Runner:
         finished = threading.Event()
 
         def work() -> None:
+            result = None
             try:
                 result = run_pipeline(
                     self.settings, service_date, run_id=run_id, run_dir=run_dir,
                     overrides=req.arrangements, use_ai=req.ai, render=req.render,
                 )
-                notify(self.settings, result)
-            except Exception:  # noqa: BLE001 - run_pipeline already records failures
+            except Exception:  # noqa: BLE001 - run_pipeline already records its own failures
                 log.exception("run %s crashed", run_id)
-                write_status(run_dir, status="failed", error="internal error (see run.log)")
+                write_status(run_dir, status="failed", error="internal error (see the server log)")
             finally:
                 self.current = None
                 self.lock.release()
                 finished.set()
+            if result is not None:
+                notify(self.settings, result)
 
         threading.Thread(target=work, name=f"run-{run_id}", daemon=True).start()
         return run_id, run_dir, finished
@@ -99,9 +101,19 @@ class Runner:
 
 # -- notifications -------------------------------------------------------------------------------
 def notify(settings: Settings, result: RunResult) -> None:
-    """POST a short summary to ABAD_NOTIFY_URL (Slack/Discord/Teams-style incoming webhook)."""
+    """POST a short summary to ABAD_NOTIFY_URL: `text` for Slack and n8n, `content` for Discord.
+
+    Never raises: a notification that can't be sent is logged, and the run keeps its status.
+    """
     if not settings.notify_url:
         return
+    try:
+        _send_notification(settings, result)
+    except Exception as exc:  # noqa: BLE001 - a failed notification must not fail the run
+        log.warning("notification failed: %s", exc)
+
+
+def _send_notification(settings: Settings, result: RunResult) -> None:
     status = read_status(result.run_dir)
     lines = [result.summary]
     if settings.public_base_url and status.get("download_key"):
@@ -120,12 +132,11 @@ def notify(settings: Settings, result: RunResult) -> None:
             lines.append(f"• [자막2] {item['cue']}: {item['task']}")
     text = "\n".join(lines)
     body = json.dumps({"text": text, "content": text[:1990]}).encode("utf-8")
-    req = urllib.request.Request(settings.notify_url, data=body, headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as res:  # noqa: S310 - URL comes from the operator's config
-            res.read()
-    except Exception as exc:  # noqa: BLE001 - a failed notification must not fail the run
-        log.warning("notification failed: %s", exc)
+    # Discord's front end turns away the default Python-urllib user agent.
+    headers = {"Content-Type": "application/json", "User-Agent": f"abad-deck-builder/{__version__}"}
+    req = urllib.request.Request(settings.notify_url, data=body, headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as res:  # noqa: S310 - URL comes from the operator's config
+        res.read()
 
 
 # -- weekly schedule (optional) ----------------------------------------------------------------------
@@ -133,7 +144,10 @@ def parse_weekly(spec: str) -> tuple[int, int, int]:
     m = re.match(r"^\s*(MON|TUE|WED|THU|FRI|SAT|SUN)[A-Z]*\s+(\d{1,2}):(\d{2})\s*$", spec.upper())
     if not m:
         raise ValueError(f"ABAD_WEEKLY_AT must look like 'SAT 21:00', got {spec!r}")
-    return WEEKDAYS[m.group(1)], int(m.group(2)), int(m.group(3))
+    hour, minute = int(m.group(2)), int(m.group(3))
+    if hour > 23 or minute > 59:
+        raise ValueError(f"ABAD_WEEKLY_AT needs a time from 00:00 to 23:59, got {spec!r}")
+    return WEEKDAYS[m.group(1)], hour, minute
 
 
 def next_weekly(spec: str, now: datetime) -> datetime:
@@ -153,25 +167,36 @@ def start_scheduler(settings: Settings, runner: Runner, stop: threading.Event) -
     def loop() -> None:
         tz = ZoneInfo(settings.timezone)
         while not stop.is_set():
-            due = next_weekly(settings.weekly_at, datetime.now(tz))
-            log.info("next scheduled run: %s", due.isoformat())
-            while not stop.is_set() and datetime.now(tz) < due:
-                stop.wait(min(300.0, max(1.0, (due - datetime.now(tz)).total_seconds())))
-            if stop.is_set():
-                return
             try:
+                due = next_weekly(settings.weekly_at, datetime.now(tz))
+                log.info("next scheduled run: %s", due.isoformat())
+                while not stop.is_set() and datetime.now(tz) < due:
+                    stop.wait(min(300.0, max(1.0, (due - datetime.now(tz)).total_seconds())))
+                if stop.is_set():
+                    return
                 runner.start(RunRequest(date=upcoming_sunday(settings.timezone).isoformat()))
             except HTTPException:
                 log.warning("scheduled run skipped: another run is in progress")
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - keep the schedule alive; try again next time
                 log.exception("scheduled run failed to start")
+                stop.wait(60.0)
 
     threading.Thread(target=loop, name="weekly-scheduler", daemon=True).start()
 
 
 # -- app ----------------------------------------------------------------------------------------------
+def _same(given: bytes, expected: str) -> bool:
+    """Constant-time comparison of what a client sent with a configured secret, which may be non-ASCII
+    (compare_digest refuses non-ASCII str, which would turn a wrong token into an HTTP 500)."""
+    return hmac.compare_digest(given, expected.encode("utf-8"))
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
+    if settings.notify_url and not re.match(r"^https?://", settings.notify_url, re.IGNORECASE):
+        raise ValueError(f"ABAD_NOTIFY_URL must start with https:// (got {settings.notify_url[:40]!r})")
+    if settings.weekly_at:
+        parse_weekly(settings.weekly_at)  # a bad schedule stops the server at startup, not silently later
     settings.runs_dir.mkdir(parents=True, exist_ok=True)
     runner = Runner(settings)
     stop = threading.Event()
@@ -192,7 +217,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         header = request.headers.get("authorization", "")
         token = header[7:].strip() if header.lower().startswith("bearer ") else ""
-        if not settings.api_token or not token or not hmac.compare_digest(token, settings.api_token):
+        # Header values arrive decoded as latin-1; encoding them back gives the bytes the client sent.
+        if not settings.api_token or not token or not _same(token.encode("latin-1"), settings.api_token):
             raise HTTPException(status_code=401, detail="missing or wrong bearer token",
                                 headers={"WWW-Authenticate": "Bearer"})
 
@@ -211,7 +237,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def allow_download(request: Request, run_dir: Path, key: str | None) -> None:
         expected = read_status(run_dir).get("download_key", "")
-        if key and expected and hmac.compare_digest(key, expected):
+        if key and expected and _same(key.encode("utf-8"), expected):
             return
         require_token(request)
 

@@ -8,6 +8,7 @@ then the title placeholder, then the body text box (spec §3b).
 from __future__ import annotations
 
 import io
+import math
 import re
 import shutil
 import tempfile
@@ -22,6 +23,7 @@ from pptx.dml.color import RGBColor
 from pptx.oxml import parse_xml
 
 from ..config import Settings
+from ..textfit import pretendard_em
 from .plan import AdTextSlide, DeckPlan, ImageSlide, PrompterSlide
 
 EMU_PER_IN = 914400
@@ -151,9 +153,12 @@ class DeckWriter:
 
     def add_image(self, s: ImageSlide) -> None:
         slide = self._new_slide(s.notes)
-        self._set_title(slide, FULL_BOX, prompter_txbody([s.name], IMAGE_LABEL_SIZE))
         source, size = picture_source(Path(s.image_path))
-        pic = slide.shapes.add_picture(source, *_fit_box(size))
+        box = _fit_box(size)
+        # The slide's name sits in the title, hidden behind the picture. It gets the picture's box and a
+        # size that fits it, so a narrow (letterboxed) poster doesn't show its ends on the black bars.
+        self._set_title(slide, box, prompter_txbody([s.name], image_label_size(s.name, box[2])))
+        pic = slide.shapes.add_picture(source, *box)
         self._name_picture(pic, s.name, s.descr)
 
     def add_ad(self, s: AdTextSlide) -> None:
@@ -224,6 +229,13 @@ def picture_source(path: Path) -> tuple[str | io.BytesIO, tuple[int, int]]:
             out.save(buf, "PNG")
         buf.seek(0)
         return buf, out.size
+
+
+def image_label_size(name: str, box_width: int) -> float:
+    """IMAGE_LABEL_SIZE, or smaller if the name would be wider than box_width (EMU) at that size."""
+    usable_in = max(box_width - 2 * PROMPTER_INSET, 0) / 914400
+    width_em = pretendard_em(name) or 0.01
+    return min(IMAGE_LABEL_SIZE, max(1.0, math.floor(usable_in * 72 / width_em * 0.95 * 10) / 10))
 
 
 def _fit_box(size: tuple[int, int]) -> tuple[int, int, int, int]:

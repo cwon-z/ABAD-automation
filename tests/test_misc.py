@@ -9,7 +9,7 @@ from abad.deck.plan import source_note
 from abad.model import Cue
 from abad.notion.reader import check_cue_songs, cue_song_titles
 from abad.notion.records import RecordMap, mentioned_page_ids, plain_text
-from abad.report import Report, other_jamak2_items, to_markdown
+from abad.report import Report, is_missing, other_jamak2_items, to_markdown
 
 PAGE = "0123456789abcdef0123456789abcdef"
 DASHED = "01234567-89ab-cdef-0123-456789abcdef"
@@ -93,7 +93,11 @@ def test_cue_songs_are_checked_against_the_card(tmp_path):
     assert check_cue_songs(Cue(id="c", title="기도찬양", content=spaced), svc.prayer, "기도 찬양") == []
 
     fewer = check_cue_songs(Cue(id="c", title="경배와 찬양", content=f"1. {names[0]}"), svc.worship, "경배와 찬양")
-    assert len(fewer) == 1 and f"1곡({names[0]})" in fewer[0] and f"{len(names)}곡" in fewer[0]
+    assert len(fewer) == 1 and f"큐시트 1곡: {names[0]}" in fewer[0] and f"카드 {len(names)}곡" in fewer[0]
+    assert not is_missing(fewer[0])  # an extra song on the card is only a warning
+    more = "\n".join([f"{i}. {t}" for i, t in enumerate(names, 1)] + [f"{len(names) + 1}. 아직 없는 노래"])
+    absent = check_cue_songs(Cue(id="c", title="경배와 찬양", content=more), svc.worship, "경배와 찬양")
+    assert len(absent) == 1 and "'아직 없는 노래'" in absent[0] and is_missing(absent[0])  # listed in the report as missing
     other = "\n".join(["1. 다른 노래"] + [f"{i}. {t}" for i, t in enumerate(names[1:], 2)])
     renamed = check_cue_songs(Cue(id="c", title="경배와 찬양", content=other), svc.worship, "경배와 찬양")
     assert len(renamed) == 1 and "1번째 곡 '다른 노래'" in renamed[0]

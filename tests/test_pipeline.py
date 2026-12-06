@@ -35,7 +35,7 @@ def test_run_without_ai(settings):
     status = read_status(result.run_dir)
     assert status["status"] == "warnings" and status["deck"] == result.deck_path.name and status["download_key"]
     md = (result.run_dir / "report.md").read_text(encoding="utf-8")
-    for heading in ("## Songs", "## Repeats added from the sheet", "## Shortened 광고 titles",
+    for heading in ("## Songs", "## Repeats added", "## Shortened 광고 titles",
                     "## Missing lyrics, images or QR codes", "## Other [자막2] items in the 큐시트", "## QA"):
         assert heading in md
 
@@ -47,7 +47,10 @@ def test_run_with_ai(settings):
     rep = result.report
     assert [s["source"] for s in rep.songs] == ["ai", "fallback", "fallback"]
     assert rep.songs[0]["musical_key"] == "G" and rep.songs[0]["intro"] == "4마디 | Full band"
-    assert len(rep.repeats_added) == 1 and rep.repeats_added[0].startswith("새벽을 여는 노래: 3번째 단락")
+    assert len(rep.repeats_added) == 2
+    assert rep.repeats_added[0].startswith("새벽을 여는 노래: 3번째 단락") and "악보에 따라" in rep.repeats_added[0]
+    # song 2 has no sheet; its "x2" mark in the lyrics is followed and said so
+    assert rep.repeats_added[1].startswith("고요한 강가에서: 2번째 단락") and "반복 표시에 따라" in rep.repeats_added[1]
     assert rep.shortened_titles == [{"original": LONG_TITLE, "shortened": SHORT_TITLE}]
     assert any("AI로 읽지 못했습니다" in w for w in rep.songs[2]["warnings"])
     assert any("악보 이미지가 없어" in w for w in rep.songs[1]["warnings"])
@@ -109,3 +112,22 @@ def test_old_runs_are_pruned(settings):
     for _ in range(3):
         run_pipeline(settings, "2030-03-03", fetch=fake_fetch(ads=False), use_ai=False, render=False)
     assert len(list(settings.runs_dir.iterdir())) == 2
+
+
+def test_unusable_or_unmatched_overrides_are_reported_not_fatal(settings):
+    overrides = {
+        "1번곡 새벽을 여는 노래": {"key": "A"},  # the heading as written in Notion still matches
+        "고요한 강가에서": "Int(8)",  # not an arrangement: reported, the song is laid out as usual
+        "이번 주에 없는 노래": {"items": []},  # matches no song: reported
+    }
+    (settings.data_dir / "overrides").mkdir(parents=True)
+    (settings.data_dir / "overrides" / "300303.json").write_text('["not", "an", "object"]', encoding="utf-8")
+    result = run_pipeline(settings, "2030-03-03", fetch=fake_fetch(), overrides=overrides, use_ai=False, render=False)
+    rep = result.report
+    assert result.status == "warnings" and result.deck_path is not None
+    assert [s["source"] for s in rep.songs] == ["override", "fallback", "fallback"]
+    assert rep.songs[0]["musical_key"] == "A"
+    problems = " ".join(rep.warnings)
+    assert "고요한 강가에서: 직접 작성한 배치를 쓸 수 없어" in problems
+    assert "'이번 주에 없는 노래'" in problems and "이번 주 곡:" in problems
+    assert "300303.json" in problems

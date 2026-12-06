@@ -114,20 +114,39 @@ def _install_fonts(home: Path, extra_fonts: Path | None) -> None:
     fonts.mkdir(parents=True, exist_ok=True)
     sources = [ASSETS_DIR / "fonts"] + ([extra_fonts] if extra_fonts and extra_fonts.is_dir() else [])
     for src in sources:
-        for f in src.iterdir():
+        try:
+            files = list(src.iterdir())
+        except OSError as exc:
+            log.warning("can't read fonts in %s: %s", src, exc)
+            continue
+        for f in files:
             if f.suffix.lower() in (".otf", ".ttf", ".ttc"):
-                shutil.copy2(f, fonts / f.name)
+                try:
+                    shutil.copy2(f, fonts / f.name)
+                except OSError as exc:  # an unreadable font or a broken link: skip just that one
+                    log.warning("skipping font %s: %s", f.name, exc)
 
 
 def render_preview(
     deck_path: Path, out_dir: Path, timeout: int = 300, extra_fonts: Path | None = None
 ) -> tuple[list[str], str]:
-    """Render slides with LibreOffice and tile them into contact sheets. Returns (files, note)."""
+    """Render slides with LibreOffice and tile them into contact sheets. Returns (files, note).
+
+    The preview is optional: any failure is returned as a note and never fails the run.
+    """
+    try:
+        return _render_preview(deck_path, out_dir, timeout, extra_fonts)
+    except Exception as exc:  # noqa: BLE001 - the deck is already built; only the preview is lost
+        log.warning("preview failed", exc_info=True)
+        return [], f"preview failed: {exc.__class__.__name__}: {exc}"
+
+
+def _render_preview(deck_path: Path, out_dir: Path, timeout: int, extra_fonts: Path | None) -> tuple[list[str], str]:
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     pdftoppm = shutil.which("pdftoppm")
     if not soffice or not pdftoppm:
         return [], "LibreOffice/pdftoppm not installed: preview skipped"
-    with tempfile.TemporaryDirectory(prefix="abad-render-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="abad-render-", ignore_cleanup_errors=True) as tmp:
         tmp_path = Path(tmp)
         _install_fonts(tmp_path, extra_fonts)
         profile = (tmp_path / "profile").as_uri()
