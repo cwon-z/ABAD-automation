@@ -43,8 +43,9 @@ else is deterministic code.
      report lists every note it followed.
    - Each picture on the card is taken for a QR code or a poster by its caption, else by its pixels
      when they show a QR code's corner squares (also on a coloured frame or card, or in a phone
-     screenshot; a small code printed on a poster leaves it a poster), else by its file name, else by
-     its colour and shape. It goes to the item its caption or file name names; a file name counts
+     screenshot; a small code printed on a poster, or one in a poster's white details panel, leaves it
+     a poster), else by its file name, else by its colour and shape. It goes to the item its caption
+     or file name names; a file name counts
      only where its words begin words of a title, and words like `캡처`, `다운로드` or `오후` say
      nothing. An unnamed poster goes to an item whose note asks for a picture. An unnamed QR code
      goes to the item whose note asks for one, else the one whose text points at a QR code, else the
