@@ -109,7 +109,10 @@ _DATE = (
     + _WEEKDAY
     + "?"
 )
-_TIME = r"(?=[\d오아낮저밤새])((오전|오후|아침|낮|저녁|밤|새벽)\s*)?\d{1,2}\s*(:\s*\d{2}|시(\s*\d{1,2}\s*분|\s*반)?)"
+_TIME = (
+    r"(?=[\d오아점낮저밤새정자])(((오전|오후|아침|점심|낮|저녁|밤|새벽)\s*)?\d{1,2}\s*(:\s*\d{2}|시(\s*\d{1,2}\s*분|\s*반)?)"
+    r"|정오|자정)"
+)
 # A range may be written with a full-width tilde ("15일(금) ～ 17일(주일)", from HWP or the IME's symbol
 # list). Line breaks are chosen as if it were "~"; the slide shows what was written.
 TILDES = "～〜∼"
@@ -121,19 +124,55 @@ _TILDE_RUN = re.compile(r"[~～〜∼]+")
 _TONE_TAIL = re.compile(r"(?:\s*[~～〜∼^♡♥❤!?.…ㅎㅋㅠㅜ☀-➿\U0001f300-\U0001faff])*")
 _NOT_TILDE = re.compile(r"[^\s~～〜∼]")
 # Casual and playful final endings that ends_statement leaves out: 주세용, 감사합니당, 축하해, 좋네, 가자, 모여, 기다려,
-# 고마워, 와줘, 해봐, 안 돼, 할 거야, 꼭 와. Not the nouns that end like them, where a range can start: 올해, 새해 (해),
-# 본당, 식당 (당), 참여, 대여 (여), 배려, 격려 (려), 파워, 타워 (워). _ends_in_tone tells the rest by the syllable before.
+# 고마워, 와줘, 해봐, 안 돼, 할 거야, 꼭 와, 놀러와, 모여라, 가보자고, and cheers and greetings: 화이팅, 홧팅, 아멘,
+# 할렐루야, 가즈아, 고고, 렛츠고, 출동, 야호, 와우, 짱, 굿굿, 기대기대, 두근두근, 만세, 샬롬, 메리 크리스마스, 최고, 대박,
+# 환영, 축하. Not the nouns that end like them, where a range can start: 올해, 새해, 첫해, 동해, 서해 (해), 본당, 식당
+# (당), 참여, 대여 (여), 배려, 격려 (려), 파워, 타워 (워). _ends_in_tone tells the rest by the syllable before.
 _CASUAL_END = re.compile(
     r"((?<=[세해어아게께래예에네지워와봐려셔져])[용염욤]|(?<![참기대급부증관잉수결잔])여|(?<![배염격장고])려"
-    r"|(?<=[니었았였했겠])당|[쥬죵줘봐돼셔져쳐켜펴]|(?<=[가-힣])(?<![올새난한])해|(?<![파타샤아])(?<!플라)워"
-    r"|(?<=[이거])야|(?<![가-힣])와|(?<!\d)[네자])$"
+    r"|(?<=[니었았였했겠])당|[쥬죵줘봐돼셔져쳐켜펴]|(?<=[가-힣])(?<![올새난한첫듬])(?<!(?<![가-힣])[동서남북홍사])해"
+    r"|(?<![파타샤아])(?<!플라)워|(?<=[이거])야|(?<![가-힣])와|(?<=러)와|(?<!\d)[네자]|(?<=[여와봐해거너러하])라|(?<=[가오보놀먹하])자고"
+    r"|[화파]이팅|[홧팟]팅|아멘|할렐루야|가즈아|고고|렛츠고|출동|[야얏]호|와우|짱|굿굿|기대기대|두근두근|만세|샬롬"
+    r"|메리 ?크리스마스|최고|대박|환영|축하)$"
+)
+# 자 also ends a person (초보자, 새신자, 참가자, 남자): with a space between the word and the tilde, a range starts
+# there ("초보자 ~ 중급자"), unlike "가자~", unless the word is plainly "let's" or a time comes next, which no person
+# ranges to ("…자 ~ 오후 2시에", "…자 ~ 12월 27일(주일)"). Plainly "let's": ~하자 (기도하자), a verb few persons end
+# like (모이자, 만나자, 나누자, 부르자, 드리자, 외치자, 지키자, 즐기자, 걷자, 듣자, 읽자, 받자, 쉬자, 웃자, 만들자, 뛰자,
+# 마시자, 외우자, 채우자; of the persons, 관리자 and 승리자 end like 드리자, but a range seldom starts there; 배우자 is
+# also a spouse, so it is left out), 힘내자, 보내자, 지내자, 끝내자 (not 안내자), 놀자, 먹자, 살자 and 말자 alone, and 가자,
+# 오자, 보자 alone or after a verb (달려가자, 돌아오자, 해보자, 가보자, 나가자, 힘내보자, 놀러가자) but not after a noun
+# (참가자, 후보자).
+_LETS = re.compile(
+    r"(하자|[이나누르리치키걷듣읽받쉬웃들뛰]자|(?<=[가-힣])기자|마시자|(?<=[외채])우자|(?<=[힘보지끝])내자"
+    r"|(?<![가-힣])[가오보놀먹살말]자|(?<=[아어여해라려와워봐가나내러])[가오보]자)$"
+)
+_TIME_NEXT = re.compile(
+    rf"\s*[(\[]?\s*({_DATE}|{_TIME}(?!간)|\d{{1,2}}\s*일|오전|오후|아침|점심|낮|저녁|밤|새벽|정오|자정|오늘|내일|주말"
+    rf"|(이번|다음)\s*주|매주|{_WEEKDAY_NAME})"
 )
 _MARKS = "~～〜∼^♡♥❤!?.…ㅎㅋㅠㅜ)]}>\"'”’」』"
 _FINALS = "_ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"  # a Hangul syllable's final consonant by index
-# What ends a range after its tilde: a number, a time of day or a weekday ("~ 오후 4시", "~17일", "~(금)", "~ 금요").
-# A tilde after a number or a time (_OPEN_START) with none of these after it is open-ended and stays with its start:
-# "오전 10시~ 진행됩니다" (from 10 on), "오후 2시~(교육관)". After a word, what follows ends the range: "유아 | ~초등".
-_RANGE_END = re.compile(rf"~+\s*[(\[]?\s*(\d|오전|오후|아침|점심|낮|저녁|밤|새벽|정오|자정|{_WEEKDAY_NAME})")
+# For each vowel of a Hangul syllable by index (ㅏ ㅐ ㅑ ㅒ ㅓ ㅔ ㅕ ㅖ ㅗ ㅘ ㅙ ㅚ ㅛ ㅜ ㅝ ㅞ ㅟ ㅠ ㅡ ㅢ ㅣ), the vowel it ends on:
+# a stretched 요 goes on as 오 (주세요오, 주세요옹).
+_VOWEL_TAIL = (0, 1, 0, 1, 4, 5, 4, 5, 8, 0, 1, 5, 8, 13, 4, 5, 20, 13, 18, 20, 20)
+# What ends a range after its tilde: a number, a school year, a time of day or a weekday ("~ 오후 4시", "~17일",
+# "~ 고3", "~(금)", "~ 금요"), also after a word that leads one ("~ 익일 새벽 1시", "~ 이튿날 오전", "~ 다음 주
+# 토요일", "~ 첫 주일 새벽", "~ 성탄절 아침", "~ 만 39세", "~ 새해 1월 1일"); 당일, 전날, 전야 or 이튿날, of the word
+# before it if any ("~ 성탄절 당일", "~ 바자회 전날", "~ 성탄 전야"); or a word ending in 까지 among the next four ("~
+# 성탄절 전날까지", "~ 모든 순서가 끝날 때까지"). Not past a word that starts a way of its own ("10시~ 본당에서
+# 교육관까지": from 10 on, from 본당 to 교육관) or ends a clause ("10시~ 시작되며 오후까지": from 10 on, and on until
+# the afternoon; "10시~ 시작되니 당일 …"). A tilde after a number or a time (_OPEN_START) with none of these after it
+# is open-ended and stays with its start: "오전 10시~ 진행됩니다" (from 10 on), "오후 2시~(교육관)". After a word, what
+# follows ends the range: "유아 | ~초등".
+_NOT_A_RANGE_WORD = r"(?![^\s~]*(에서|부터|며|면서|고|니|는데|지만|으면|하면|되면|어서|아서|해서|여서) )"
+_RANGE_END = re.compile(
+    rf"~+\s*[(\[]?\s*((익일|다음\s*날|당일|전날|이튿날|[둘셋넷]째\s*날|마지막\s*날|(다음|이번)\s*주|첫|만|새해|내년|올해"
+    rf"|(성탄|부활|추수감사|맥추감사|오순)절)\s*)?"
+    rf"(\d|([초중고]|초등|중등|고등)\s*\d|오전|오후|아침|점심|낮|저녁|밤|새벽|정오|자정|{_WEEKDAY_NAME})"
+    rf"|~+ *({_NOT_A_RANGE_WORD}[^\s~]+ +)?(당일(?!치기)|전날|전야|이튿날)"
+)
+_RANGE_UNTIL = re.compile(rf"~+ *({_NOT_A_RANGE_WORD}[^\s~]+ +){{0,3}}[^\s~]*까지(?![가-힣])")
 _OPEN_START = re.compile(r"(\d[^\s~]*|오전|오후|아침|점심|낮|저녁|밤|새벽|정오|자정|후)$")
 _BREAKABLE = re.compile(r"[ (<\[「『~]")  # where a line may break: at a space, before a bracket or a tilde
 
@@ -144,13 +183,28 @@ def _final(ch: str) -> str:
     return _FINALS[code % 28].strip("_") if 0 <= code < 11172 else ""
 
 
+def _unstretched(word: str) -> str:
+    """The word without the syllables that only draw out its last vowel: 주세요오, 주세요옹, 주세요용 -> 주세요."""
+    while len(word) > 1:
+        a, b = ord(word[-2]) - 0xAC00, ord(word[-1]) - 0xAC00
+        # b draws out a if a ends in its vowel and b is that vowel (or the one a's ends on) alone, or with ㅇ under it
+        if not (0 <= a < 11172 and 0 <= b < 11172) or a % 28 or b // 588 != 11 or b % 28 not in (0, 21):
+            break
+        vowel = a % 588 // 28
+        if b % 588 // 28 not in (vowel, _VOWEL_TAIL[vowel]):
+            break
+        word = word[:-1]
+    return word
+
+
 @lru_cache(maxsize=4096)  # the same words come back in every piece _cut_prose tries
 def _ends_in_tone(word: str) -> bool:
-    """Whether a tilde right after this word is a tone mark: the word ends a statement, casually too."""
+    """Whether a tilde right after this word is a tone mark: the word ends a statement, casually too, drawn out
+    ("주세요오", "주세요옹") or not, or is a cheer ("화이팅", "아멘")."""
     if ends_statement(word):
         return True
-    core = word.rstrip(_MARKS)
-    if _CASUAL_END.search(core):
+    core = _unstretched(word.rstrip(_MARKS))
+    if _CASUAL_END.search(core) or ends_statement(core):
         return True
     # By the syllable before: 어/아 after a closed one (있어, 먹어, 했어, 좋아, 얘들아; no verb stem ends in ㅇ and few
     # in ㄴ, so not 영어, 단어, nor the languages 국어, 불어), 래/게/까 after ㄹ (할래, 갈게, 볼까), 지/니 after ㅆ (했지, 했니).
@@ -174,10 +228,16 @@ def _scored(text: str) -> str:
         start = end
         while start > prev and not text[start - 1].isspace():  # the word, back to a space or the last tilde
             start -= 1
+        if start - 3 >= prev and text[start - 3 : start] == "메리 ":
+            start -= 3  # a greeting of two words: "메리 크리스마스~"
         prev = m.end()
         stop = _TONE_TAIL.match(text, m.end()).end()
         marks_only = (stop == len(text) or text[stop].isspace()) and bool(_NOT_TILDE.search(text, m.end(), stop))
-        if marks_only or (start < end and _ends_in_tone(text[start:end])):  # "오후 2시~ ^^", "주세요~"
+        word = text[start:end]
+        core = word.rstrip(_MARKS)
+        if end < m.start() and core.endswith("자") and not _LETS.search(core) and not _TIME_NEXT.match(text, m.end()):
+            word = ""  # "초보자 ~ 중급자"
+        if marks_only or (word and _ends_in_tone(word)):  # "오후 2시~ ^^", "주세요~"
             out += (text[pos:end], "!" * (stop - end))
             pos = prev = stop
     out.append(text[pos:])
@@ -202,11 +262,11 @@ PROTECTED = [
 ]
 # Kept on one line unless that takes one more line, unlike PROTECTED, and priced under a split bracketed phrase:
 # a date in the other ways it is written next to its time ("31일(목) 오후 2시", "12월 31일 목요일 오후 2시",
-# "12월 31일(목), 오후 2시", "[12월 31일] 오전 11시", "(12월 31일, 목) 오전 11시"), and a range of weekdays
-# ("월요~ 금요", "(월)~(금)").
+# "12월 20일 주일 오후 2시", "12월 31일(목), 오후 2시", "[12월 31일] 오전 11시", "(12월 31일, 목) 오전 11시"), and a
+# range of weekdays ("월요~ 금요", "(월)~(금)").
 _KEEP_TOGETHER = [
     re.compile(
-        rf"(?=\d)({_DATE}|\d{{1,2}}\s*일{_WEEKDAY}?)(\s+[월화수목금토일]요일|,\s*{_WEEKDAY_NAME}(?=\s*[)\]]))?"
+        rf"(?=\d)({_DATE}|\d{{1,2}}\s*일{_WEEKDAY}?)(\s+([월화수목금토일]요일|주일(?![가-힣]))|,\s*{_WEEKDAY_NAME}(?=\s*[)\]]))?"
         rf"([)\]）］]?,?\s+{_TIME})?"
     ),
     re.compile(rf"(?=[(（월화수목금토일주])(?<![가-힣\d])[(（]?{_WEEKDAY_NAME}[)）]?\s*~+\s*[(（]?{_WEEKDAY_NAME}[)）]?"),
@@ -465,8 +525,17 @@ def _wrap_path(text: str, nodes: list[_Break], capacity_em: float) -> list[int] 
     A _KEEP_TOGETHER span stays on one line only if that takes no more lines than breaking it: its price is under
     a line's, but enough of them broken in one paragraph would add up to one.
     """
+    return _part_path(_measure(text, nodes), nodes, 0, len(nodes) - 1, capacity_em)
+
+
+_Measured = tuple[list[int], list[int], list[int], list[int]]
+
+
+def _measure(text: str, nodes: list[_Break]) -> _Measured:
+    """What the line breaks of a text are chosen by, measured once: the running widths (see em_prefix), the letters
+    and digits before each index, and where the line from each node starts and ends."""
     widths = em_prefix(text, GIMPO)
-    letters = list(accumulate((ch.isalnum() for ch in text), initial=0))  # letters and digits before each index
+    letters = list(accumulate((ch.isalnum() for ch in text), initial=0))
     # The line from node i to node k is text[starts[i]:ends[k]], without spaces at either end.
     starts, ends = [], []
     for node in nodes:
@@ -477,9 +546,94 @@ def _wrap_path(text: str, nodes: list[_Break], capacity_em: float) -> list[int] 
             b -= 1
         starts.append(a)
         ends.append(b)
-    path = _cheapest(widths, letters, starts, ends, [nd.penalty + nd.keep for nd in nodes], capacity_em)
-    if any(nd.keep for nd in nodes):
-        free = _cheapest(widths, letters, starts, ends, [nd.penalty for nd in nodes], capacity_em)
+    return widths, letters, starts, ends
+
+
+class _PartLines:
+    """How many lines the part of a text from node a to node b takes, as _part_path would break it, for many parts.
+
+    The parts that start at one node share all but their last line, which alone is priced apart (no price for its
+    break, no slack): one search from each first node serves every last node, where a search for each part took
+    most of the time it took to cut a long sentence.
+    """
+
+    def __init__(self, measured: _Measured, nodes: list[_Break], capacity_em: float) -> None:
+        self.measured = measured
+        self.capacity_em = capacity_em
+        self.penalties = ([nd.penalty for nd in nodes], [nd.penalty + nd.keep for nd in nodes])
+        self.kept = list(accumulate((nd.keep > 0 for nd in nodes), initial=0))  # nodes with a keep before each index
+        self.searches: dict[tuple[int, bool], tuple[list[float], list[int]]] = {}
+
+    def __call__(self, a: int, b: int) -> int:
+        n = self._count(a, b, True)
+        if self.kept[b] > self.kept[a + 1]:  # a _KEEP_TOGETHER break inside the part: as _part_path does
+            free = self._count(a, b, False)
+            if free is not None and (n is None or free < n):
+                n = free
+        return n or 1  # no way to break it: wrap_text's one line
+
+    def _count(self, a: int, b: int, keep: bool) -> int | None:
+        """The lines of _cheapest's path from node a to node b, None if there is none."""
+        widths, letters, starts, ends = self.measured
+        cost, lines = self._search(a, b, keep)
+        cap, end = self.capacity_em, ends[b]
+        best, count = float("inf"), None
+        for i in range(b - 1, a - 1, -1):  # the last line, as _cheapest prices it
+            start = starts[i]
+            if cost[i - a] == float("inf") or start >= end:
+                continue
+            width = (widths[end] - widths[start]) / 100
+            if width > cap:
+                if i == b - 1 and cost[i - a] + LINE_COST + 10_000 < best:
+                    best, count = cost[i - a] + LINE_COST + 10_000, lines[i - a] + 1
+                break
+            total = cost[i - a] + LINE_COST
+            if letters[end] == letters[start]:
+                total += 10_000
+            if i > a and width < 0.2 * cap:
+                total += 5.0
+            if total < best:
+                best, count = total, lines[i - a] + 1
+        return count
+
+    def _search(self, a: int, b: int, keep: bool) -> tuple[list[float], list[int]]:
+        """_cheapest from node a, each node before b taken as a line's end before the last: the cost of the cheapest
+        breaks up to it and the lines they make, by index from a. Kept and carried on as later parts need it."""
+        widths, letters, starts, ends = self.measured
+        cost, lines = self.searches.setdefault((a, keep), ([0.0], [0]))
+        penalties, cap, inf = self.penalties[keep], self.capacity_em, float("inf")
+        for k in range(a + len(cost), b):
+            end = ends[k]
+            best, count = inf, 0
+            for i in range(k - 1, a - 1, -1):
+                start = starts[i]
+                if cost[i - a] == inf or start >= end:
+                    continue
+                width = (widths[end] - widths[start]) / 100
+                if width > cap:
+                    if i == k - 1 and cost[i - a] + LINE_COST + 10_000 < best:
+                        best, count = cost[i - a] + LINE_COST + 10_000, lines[i - a] + 1
+                    break
+                total = cost[i - a] + LINE_COST
+                if letters[end] == letters[start]:
+                    total += 10_000
+                slack = (cap - width) / cap
+                total += penalties[k] + SLACK_WEIGHT * slack * slack
+                if total < best:
+                    best, count = total, lines[i - a] + 1
+            cost.append(best)
+            lines.append(count)
+        return cost, lines
+
+
+def _part_path(measured: _Measured, nodes: list[_Break], a: int, b: int, capacity_em: float) -> list[int] | None:
+    """_wrap_path for the part of the text from node a to node b, as node indices counted from a."""
+    widths, letters, starts, ends = measured
+    part = nodes[a : b + 1]
+    starts, ends = starts[a : b + 1], ends[a : b + 1]
+    path = _cheapest(widths, letters, starts, ends, [nd.penalty + nd.keep for nd in part], capacity_em)
+    if any(nd.keep for nd in part[1:-1]):  # a line ends at neither end of the part
+        free = _cheapest(widths, letters, starts, ends, [nd.penalty for nd in part], capacity_em)
         if free is not None and (path is None or len(free) < len(path)):
             return free
     return path
@@ -543,6 +697,9 @@ def _break_candidates(text: str, source_breaks: set[int]) -> list[_Break]:
             pen = _space_penalty(prev_word, nxt)
             if idx in source_breaks:
                 pen = min(pen, 0.0)
+            tilde = len(prev_word.rstrip("~")) + idx - len(prev_word)  # the tilde run the word ends with, if any
+            if tilde < idx and not protected[idx] and _surely_a_range(text, tilde):
+                pen += 2 * LINE_COST  # a range tilde may start a line but never ends one: "만 19세 | ~ 만 39세"
             out.append(_Break(idx, idx + 1, pen + _inside_penalty(idx, protected, brackets), keep))
         elif ch in "(<[「『~" and text[idx - 1] not in " (<[" and text[idx - 1 : idx + 1] != "~~":
             if ch == "~" and _open_ended(text, idx):
@@ -552,14 +709,29 @@ def _break_candidates(text: str, source_breaks: set[int]) -> list[_Break]:
     return out
 
 
+def _range_end_after(text: str, at: int) -> bool:
+    """Whether the end of a range follows the tilde at index at (see _RANGE_END and _RANGE_UNTIL)."""
+    return bool(_RANGE_END.match(text, at) or _RANGE_UNTIL.match(text, at, at + 48))  # four words: a short look ahead
+
+
 def _open_ended(text: str, at: int) -> bool:
     """Whether the tilde at index at follows a number or a time and nothing after it ends a range: "10시~ 진행됩니다"."""
-    if _RANGE_END.match(text, at):
+    if _range_end_after(text, at):
         return False
     end = at
     while end and text[end - 1] == " ":
         end -= 1
     return bool(_OPEN_START.search(text, max(text.rfind(" ", 0, end) + 1, end - 24), end))  # the word before it
+
+
+def _surely_a_range(text: str, at: int) -> bool:
+    """Whether the tilde at index at surely joins the two ends of a range, so that no line should end with it: the end
+    of a range follows it ("만 19세 ~ 만 39세"), or it stands apart from a word that is not a time ("초보자 ~ 중급자").
+    Stuck to a word with plain words after it, it may be a tone the rules here do not know ("…수련회 출발~ 자세한
+    내용은"), and a line may end after it as after any word. text: the text as _scored gives it, tone tildes as "!"."""
+    if _range_end_after(text, at):
+        return True
+    return at > 0 and text[at - 1] == " " and not _open_ended(text, at)
 
 
 def _space_penalty(prev_word: str, next_char: str) -> float:
@@ -731,15 +903,26 @@ def split_long_paras(paras: list[AdPara], qr_para: int = -1) -> list[AdPara]:
 
     A sentence is cut where a reader would pause (see _cut_prose). A list item, or a sentence with
     no workable cut, is cut between its lines as evenly as possible.
+
+    Short paragraphs right before or after a sentence that would take a slide of their own can share one with its
+    first or last piece ("- 일시: …" above the sentence). If its pieces leave them no room, the sentence is cut a
+    second time leaving room for them (see _room_beside and _cut_prose), and that cut is kept if the whole item then
+    takes fewer slides, at no smaller size.
     """
     out: list[AdPara] = []
+    shared: list[AdPara] = []
     per = _max_lines(BODY_SIZES[0])
+    whole = [_fit_group([p], k == qr_para) is not None for k, p in enumerate(paras)]
     for k, p in enumerate(paras):
         qr = k == qr_para
-        if _fit_group([p], qr) is not None:
+        if whole[k]:
             out.append(p)
+            shared.append(p)
             continue
-        pieces = _cut_prose(p, qr) if p.kind == "prose" else None
+        pieces, room = None, None
+        if p.kind == "prose":
+            head, tail = _room_beside(paras, whole, qr_para, k, -1), _room_beside(paras, whole, qr_para, k, 1)
+            pieces, room = _cut_prose(p, qr, head, tail)
         if pieces is None:
             lines = wrap_para(p, BODY_SIZES[0], qr)
             count = -(-len(lines) // per)
@@ -749,18 +932,64 @@ def split_long_paras(paras: list[AdPara], qr_para: int = -1) -> list[AdPara]:
                 for i in range(0, len(lines), step)
             ]
         out.extend(pieces)
+        shared.extend(room or pieces)
+    if shared != out:
+        now, other = (best_grouping(ps, _qr_para(ps) if qr_para >= 0 else -1) for ps in (out, shared))
+        if other is not None and (now is None or (
+            len(other) < len(now) and min(g[2] for g in other) >= min(g[2] for g in now)
+        )):
+            return shared
     return out
 
 
-def _cut_prose(para: AdPara, qr: bool) -> list[AdPara] | None:
+def _room_beside(paras: list[AdPara], whole: list[bool], qr_para: int, k: int, step: int) -> tuple[int, int] | None:
+    """The lines at 37 pt (at the full width, and beside the QR code) of the fewest paragraphs right before paragraph k
+    (step -1) or after it (step 1) that take a slide of their own unless they share one with k's nearest piece: those
+    next to it that fit on one slide each, short enough to leave a line of the piece. None if there are none.
+
+    Only the paragraphs between k and the next one to cut are looked at, and none past the one the QR code goes
+    beside: there the piece would be measured anew. Packed in their order from the far end, as many lines to a slide
+    as it holds, they take the fewest slides they can (best_grouping does not shrink text that fits at 37 pt to save
+    a slide), and the last slide, next to k, holds the fewest paragraphs whose leaving saves one: leave any of them
+    there, and the rest still take as many slides.
+    """
+    per = _max_lines(BODY_SIZES[0])
+    run = []
+    i = k + step
+    while 0 <= i < len(paras) and whole[i] and i != qr_para:
+        run.append(paras[i])
+        i += step
+    lines, near = 0, 0  # the lines on the slide being filled, and how many of the paragraphs nearest to k it holds
+    for p in reversed(run):  # from the far end
+        n = len(wrap_para(p, BODY_SIZES[0], False))
+        lines, near = (n, 1) if lines + n > per else (lines + n, near + 1)
+    if not run or lines >= per:
+        return None
+    return lines, sum(len(wrap_para(p, BODY_SIZES[0], True)) for p in run[:near])
+
+
+def _cut_prose(para: AdPara, qr: bool, head: tuple[int, int] | None = None, tail: tuple[int, int] | None = None
+               ) -> tuple[list[AdPara] | None, list[AdPara] | None]:
     """Cut a sentence too long for one slide into pieces of at most five lines at 37 pt, one per slide.
 
     A slide that ends mid-phrase ("…오후 체육" | "대회와 …") reads worse than one more slide, so each cut
     goes where a reader pauses: the author's own line break, a sentence end, a comma, a connective
     ending (~며, ~고), never inside a date or brackets, even if that takes another slide. An extra
     slide costs what it costs in best_grouping (10); a cut costs 6 × _slide_cut_penalty squared
-    (96 mid-phrase, 150 before a bracket or inside a range, 54 after a bracket, 24 after a place (~에서),
-    13.5 after ~며, 6 after a comma, 0 at a sentence end); even pieces break ties.
+    (96 mid-phrase, 150 before a bracket or inside a range, 54 after a bracket, 24 after a place (~에서) or
+    ~서, 13.5 after ~며, 6 after a comma, 0 at a sentence end); even pieces break ties.
+
+    qr: whether the item's QR code goes beside this paragraph. Once cut, it goes beside one piece only, the one
+    _qr_para picks: the first of those that point at it most plainly (see _qr_key). That piece is measured at the
+    width beside the code and the others at full width, the width they will have, so a clean cut is not lost to a
+    mid-phrase one for lines a piece won't take.
+
+    head, tail: the lines at 37 pt (at the full width, and beside the QR code) of the short paragraphs right before
+    and after the sentence that take a slide of their own unless they share the first or the last piece's (see
+    _room_beside). If the pieces leave no room for them, the sentence is cut a second time with that slide priced
+    like a piece's, so a piece that leaves room for them saves it.
+
+    Returns the pieces (None if no cut works), and the pieces of the second cut (None if there is none).
     """
     per = _max_lines(BODY_SIZES[0])
     lines = [ln for ln in (re.sub(r"\s+", " ", x).strip() for x in para.lines) if ln]
@@ -777,16 +1006,21 @@ def _cut_prose(para: AdPara, qr: bool) -> list[AdPara] | None:
     cut_pen = [_slide_cut_penalty(scored, node) for node in nodes]
     # after a bracket is a pause to look at, but often mid-phrase ("새가족(등록 6개월 이내) | 여러분은")
     price = [3.0 if _after_bracket(scored, node) and 2.0 < node.penalty <= 4.0 else p for p, node in zip(cut_pen, nodes)]
-    wrapped = _wrap_path(text, nodes, ad_body_capacity_em(BODY_SIZES[0], qr)) or [0, last]
     # Each piece ends at a line end of the whole sentence's own wrap, or at one of the three best pauses
     # inside one of its lines, both the earliest and the latest three among equals: a line of a long list
     # ("떡, 빵, 귤, …") holds many equal commas, and the cut that saves a slide can be near either end.
-    # Every pause would be slower and, over many generated sentences, found no better cut.
-    cand_set = {0, last, *wrapped}
-    for i, k in zip(wrapped, wrapped[1:]):
-        pauses = [j for j in range(i + 1, k) if cut_pen[j] <= 2.0]
-        cand_set.update(sorted(pauses, key=lambda j: (cut_pen[j], j))[:3])
-        cand_set.update(sorted(pauses, key=lambda j: (cut_pen[j], -j))[:3])
+    # Every pause would be slower and, over many generated sentences, found no better cut. With a QR code,
+    # the sentence is wrapped at both widths a piece can have.
+    measured = _measure(text, nodes)
+    caps = {beside: ad_body_capacity_em(BODY_SIZES[0], beside) for beside in (False, True)}
+    cand_set = {0, last}
+    for beside in {False, qr}:
+        wrapped = _part_path(measured, nodes, 0, last, caps[beside]) or [0, last]
+        cand_set.update(wrapped)
+        for i, k in zip(wrapped, wrapped[1:]):
+            pauses = [j for j in range(i + 1, k) if cut_pen[j] <= 2.0]
+            cand_set.update(sorted(pauses, key=lambda j: (cut_pen[j], j))[:3])
+            cand_set.update(sorted(pauses, key=lambda j: (cut_pen[j], -j))[:3])
     cands = sorted(cand_set)
 
     def piece(a: int, b: int) -> AdPara:
@@ -794,26 +1028,111 @@ def _cut_prose(para: AdPara, qr: bool) -> list[AdPara] | None:
         cuts = [start] + sorted(x for x in source_breaks if start < x < end) + [end]
         return AdPara("prose", [f for f in (text[x:y].strip() for x, y in zip(cuts, cuts[1:])) if f])
 
-    best: dict[int, tuple[float, int]] = {0: (0.0, -1)}
-    for bi in range(1, len(cands)):
-        b = cands[bi]
-        for a in reversed(cands[:bi]):
-            if a not in best:
-                continue
-            n = len(wrap_para(piece(a, b), BODY_SIZES[0], qr))
-            if n > per:
-                break  # starting further back only makes the piece longer
+    part_lines = {beside: _PartLines(measured, nodes, cap) for beside, cap in caps.items()}
+
+    def counted(a: int, b: int, beside: bool) -> int:
+        """The piece's lines at 37 pt, from the sentence's own break nodes: what wrap_para gives, but at the piece's
+        ends, where a span the piece cuts (a date, brackets, a range) is still priced whole and a tilde still reads
+        as the whole sentence has it. Wrapping each piece afresh took most of the time."""
+        widths, _, starts, ends = measured
+        if (widths[ends[b]] - widths[starts[a]]) / 100 <= caps[beside]:
+            return 1
+        return part_lines[beside](a, b)
+
+    def wrapped_afresh(a: int, b: int, beside: bool) -> int:
+        return len(wrap_para(piece(a, b), BODY_SIZES[0], beside))
+
+    Room = tuple[tuple[int, int] | None, tuple[int, int] | None]
+
+    def neighbours(a: int, b: int, lines: int, beside: bool, rooms: Room) -> tuple[int, float]:
+        """The lines on the slide of the piece from node a to node b, lines its own, with the head or the tail of
+        rooms if they share it, and what their own slide costs if they can't: 10, and 0.2 for each line it could
+        still hold squared, as a piece's."""
+        cost = 0.0
+        for room, here in zip(rooms, (a == 0, b == last)):
+            if room and here:
+                if lines + room[beside] <= per:
+                    lines += room[beside]
+                else:
+                    cost += 10.0 + 0.2 * (per - room[0]) ** 2
+        return lines, cost
+
+    keys: dict[tuple[int, int], tuple[int, bool]] = {}
+
+    def key_of(a: int, b: int) -> tuple[int, bool]:
+        if (a, b) not in keys:
+            keys[(a, b)] = _qr_key(piece(a, b))
+        return keys[(a, b)]
+
+    # best[b][state] = (cost, a, state at a): the cheapest pieces up to node b. state is (False, the plainest
+    # _qr_key so far) until the piece the QR code goes beside, then (True, that piece's key): the pieces before it
+    # must point at the code less plainly and those after it no more plainly, or it would go beside another.
+    # Without a code, every piece is after it.
+    State = tuple[bool, tuple[int, bool] | None]
+    first: State = (not qr, None)
+
+    def cheapest(lines_of: Callable[[int, int, bool], int], rooms: Room) -> list[tuple[int, int, bool]] | None:
+        """The cheapest pieces as (a, b, whether the QR code goes beside it), a piece's lines counted by lines_of,
+        with the head and the tail of rooms beside the first and the last."""
+        best: dict[int, dict[State, tuple[float, int, State]]] = {0: {first: (0.0, -1, first)}}
+        for bi in range(1, len(cands)):
+            b = cands[bi]
             cut = 6.0 * price[b] ** 2 if b != last else 0.0
-            cost = best[a][0] + 10.0 + cut + 0.2 * (per - n) ** 2
-            if cost < best.get(b, (float("inf"), -1))[0]:
-                best[b] = (cost, a)
-    if last not in best:
-        return None
-    path = [last]
-    while path[-1] != 0:
-        path.append(best[path[-1]][1])
-    path.reverse()
-    return [piece(a, b) for a, b in zip(path, path[1:])]
+            for a in reversed(cands[:bi]):
+                if a not in best:
+                    continue
+                n = lines_of(a, b, False)
+                if n > per:
+                    break  # starting further back only makes the piece longer, at either width
+                key = key_of(a, b) if qr else None
+                beside = 0  # its lines beside the code, counted only if it can go there
+                for state, (cost, _, _) in best[a].items():
+                    placed, plainest = state
+                    moves: list[tuple[State, int]] = []
+                    if placed:
+                        if plainest is None or key >= plainest:
+                            moves.append((state, n))
+                    else:
+                        moves.append(((False, key if plainest is None else min(plainest, key)), n))
+                        if plainest is None or key < plainest:
+                            beside = beside or lines_of(a, b, True)
+                            moves.append(((True, key), beside))
+                    for new, lines_here in moves:
+                        if lines_here > per:
+                            continue
+                        on_slide, apart = neighbours(a, b, lines_here, new[0] and not placed, rooms)
+                        total = cost + 10.0 + cut + 0.2 * (per - on_slide) ** 2 + apart
+                        if total < best.setdefault(b, {}).get(new, (float("inf"), -1, new))[0]:
+                            best[b][new] = (total, a, state)
+        ends = [state for state in best.get(last, {}) if state[0]]
+        if not ends:
+            return None
+        state = min(ends, key=lambda s: best[last][s][0])
+        out = []
+        b = last
+        while b != 0:
+            _, a, before = best[b][state]
+            out.append((a, b, state[0] and not before[0]))
+            b, state = a, before
+        return out[::-1]
+
+    def cut_with(rooms: Room) -> list[tuple[int, int, bool]] | None:
+        found = cheapest(counted, rooms)
+        # Wrapped afresh, as the slide will be, a piece that reads differently at its ends could take a line more
+        # than counted: then count every piece that way.
+        if found is not None and any(wrapped_afresh(a, b, beside) > per for a, b, beside in found):
+            found = cheapest(wrapped_afresh, rooms)
+        return found
+
+    found = cut_with((None, None))
+    if found is None:
+        return None, None
+    plain = [piece(a, b) for a, b, _ in found]
+    if all(room is None or wrapped_afresh(a, b, beside) + room[beside] <= per
+           for room, (a, b, beside) in zip((head, tail), (found[0], found[-1]))):
+        return plain, None  # the first and the last piece leave room for the head and the tail already
+    other = cut_with((head, tail))
+    return plain, None if other is None else [piece(a, b) for a, b, _ in other]
 
 
 def _after_bracket(scored: str, node: _Break) -> bool:
@@ -823,12 +1142,14 @@ def _after_bracket(scored: str, node: _Break) -> bool:
 
 
 def _slide_cut_penalty(scored: str, node: _Break) -> float:
-    """What it costs to end a slide at a line break: the break's own penalty, with two exceptions.
+    """What it costs to end a slide at a line break: the break's own penalty, with these exceptions.
 
     Ending a slide inside a range or before a bracketed phrase ("15일(금)" | "~17일(주일)", "8만원" |
     "(지원금 포함)"), which a line may do, costs more than a cut mid-phrase, so it happens only when nothing
     else fits. Right after a bracketed phrase is a pause ("…주제 강의(외부 강사 초청)" | "오후 조별 활동…"),
-    like a comma, unless the space is itself inside brackets or a date. scored: the text as _scored gives it.
+    like a comma, unless the space is itself inside brackets or a date. Between two words a line may split but
+    a reader takes as one phrase (see _one_phrase) is mid-phrase, and after ~서, which leads into the next verb
+    ("오셔서" | "함께해 주세요"), is less of a pause than after ~며 or ~고. scored: the text as _scored gives it.
     """
     before = scored[: node.end].rstrip()[-1:]
     after = scored[node.start :].lstrip()[:1]
@@ -836,7 +1157,47 @@ def _slide_cut_penalty(scored: str, node: _Break) -> float:
         return max(node.penalty, 5.0)
     if before and before in ")]>」』" and node.penalty <= 4.0:  # 4.0: a plain space, not inside anything
         return min(node.penalty, 2.0)
+    if 0.0 < node.penalty < 4.0:  # a pause by its word, not the author's own line break (0.0)
+        word = scored[scored.rfind(" ", 0, node.end) + 1 : node.end]
+        stop = scored.find(" ", node.start)
+        if _one_phrase(word, scored[node.start :] if stop < 0 else scored[node.start : stop]):
+            return 4.0
+        if word.rstrip(")]>\"'").endswith("서"):
+            return max(node.penalty, 2.0)
     return node.penalty
+
+
+# ~고 before its auxiliary verb: "모집하고 있으니", "돕고 싶은", "기도하고 계시니", "섬기고 계셨던", "기다리고 계세요",
+# "끝나고 나서", "마치고 난 후", "놓치고 말았습니다". Not a new clause after ~고 ("신청하고 회비는", "기도하고 계획을
+# 세우며", "기도하고 말씀을 나누며", "마치고 난방은").
+_AUXILIARY = re.compile(r"(있|계[시신셔십실셨세심]|싶|나[서면니야]|난(?![가-힣])|났|말[았겠])")
+# ~려고 before 하다: "나누려고 합니다", "드리려고 하는데", "모이려고 할 때". Not "…려고 한복을".
+_INTEND = re.compile(r"[하합해했]|[한할](?![가-힣])")
+# A group acting as subject: "새가족부에서 (정성껏) 준비한", "찬양팀에서", "운영위원회에서", "3교구에서", "임원회에서",
+# "학생회에서", "찬양대에서", "중창단에서", "임원단에서", "운영진에서", "소그룹에서", "각 셀에서", "각 목장에서". Not an
+# event held somewhere, which is a place: "수련회에서", "음악회에서"; nor a place that ends like a group: "학생회관에서",
+# "강단에서", "엑셀에서".
+_GROUP_AT = re.compile(
+    r"(부|팀|교구|위원회|청년회|학생회|선교회|전도회|임원회|당회|제직회|권사회|교사회|찬양대|성가대|중창단|합창단|찬양단|봉사단"
+    r"|선교단|임원단|운영진|임원진|그룹|(?<![가-힣])셀|목장|구역)에서$"
+)
+
+
+def _one_phrase(word: str, nxt: str) -> bool:
+    """Whether two words a line may split are one phrase to a reader, so no slide should end between them: ~고 and its
+    auxiliary verb ("모집하고" | "있으니", "마치고" | "난 후"), ~려고 and 하다 ("나누려고" | "합니다"), a role and what it
+    does ("교사로서" | "섬기실"), a group acting as subject and what it does ("새가족부에서" | "정성껏 준비한"), a place
+    and its own verb ("본당에서" | "드리며", "교육관에서" | "모이니", "본당에서" | "있습니다") or the end of its way
+    ("본당에서" | "교육관까지"). A place before a clause of its own stays a pause ("…본관에서" | "3개 교구 청년들과 …")."""
+    core = word.rstrip(")]>\"'")
+    if core.endswith("로서"):
+        return True
+    if core.endswith("고"):
+        return bool(_AUXILIARY.match(nxt) or (core.endswith("려고") and _INTEND.match(nxt)))
+    if not core.endswith("에서"):
+        return False
+    verb = nxt.rstrip(_MARKS)
+    return bool(_GROUP_AT.search(core)) or verb.endswith(CONNECTIVE_ENDINGS + ("까지",)) or ends_statement(verb)
 
 
 def _qr_para(paras: list[AdPara]) -> int:

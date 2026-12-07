@@ -456,8 +456,10 @@ def test_a_sentence_too_long_for_one_slide_is_cut_where_a_reader_pauses():
     pieces = split_long_paras([AdPara("prose", [RUN_ON])], qr_para=0)  # at QR width it can't fit one slide
     texts = [p.text for p in pieces]
     assert " ".join(texts) == RUN_ON
-    assert [t.split()[-1] for t in texts[:-1]] == ["열리며", "이어지며"]  # not "…오후 체육" | "대회와 …"
-    assert all(len(wrap_para(p, 37, True)) <= 5 for p in pieces)
+    assert [t.split()[-1] for t in texts[:-1]] == ["있고"]  # not "…오후 체육" | "대회와 …"
+    # The QR code goes beside one piece only: the others fit at the full width, so two slides do, not three.
+    beside = _qr_para(pieces)
+    assert all(len(wrap_para(p, 37, k == beside)) <= 5 for k, p in enumerate(pieces))
 
 
 def test_a_day_and_its_weekday_stay_on_one_line():
@@ -595,6 +597,39 @@ def test_a_long_list_in_one_sentence_is_cut_quickly():
     assert " ".join(_text(s) for s in res.slides) == body
 
 
+def test_cutting_a_long_sentence_wraps_only_the_pieces_it_keeps(monkeypatch):
+    from abad import ads
+
+    wraps = []
+    wrap_para = ads.wrap_para
+    monkeypatch.setattr(ads, "wrap_para", lambda *args: wraps.append(args) or wrap_para(*args))
+    body = "판매 품목은 " + ", ".join("떡빵귤차꿀"[k % 5] for k in range(150)) + " 입니다"
+    res, _ = _cut("바자회", body, [_img("qr.png", 600, 600, "바자회")])
+    assert len(res.slides) == 3 and res.slides[0].qr is not None
+    # The lines of each piece it tries are counted from the whole sentence's own break points, and only the pieces
+    # it keeps are wrapped afresh: wrapping every piece it tried, at both widths beside a QR code, took thousands of
+    # wraps and most of the time.
+    assert len(wraps) < 200
+
+
+def test_the_lines_counted_for_part_of_a_sentence_are_those_its_wrap_takes():
+    from abad.ads import _break_nodes, _measure, _part_path, _PartLines
+
+    kept = ("청년부 새벽 기도회는 이번 주 월요~ 금요 새벽 5시 30분에 본당에서 모이고 송구영신 예배는 12월 31일(목) 오후 2시에 "
+            "교육관 3층 세미나실에서 드리며 참가 대상은 만 19세 ~ 만 39세 청년이고 기타 교실은 초보자 ~ 중급자 누구나 "
+            "함께하니 많이 와 주세요~ 감사합니다")
+    for text in (RUN_ON, SCHEDULE, " ".join(CLAUSES), kept):
+        nodes = _break_nodes(text, set())
+        measured = _measure(text, nodes)
+        for qr in (False, True):
+            cap = ad_body_capacity_em(BODY_SIZES[0], qr)
+            lines = _PartLines(measured, nodes, cap)
+            for a in range(len(nodes)):
+                for b in range(a + 1, min(a + 40, len(nodes))):
+                    path = _part_path(measured, nodes, a, b, cap)
+                    assert lines(a, b) == (len(path) - 1 if path else 1), (text[nodes[a].start : nodes[b].end], qr)
+
+
 @pytest.mark.parametrize("amount", ["3만 원", "1만 5천 원", "2억 원", "30,000원"])
 def test_amounts_in_words_stay_on_one_line(amount):
     text = f"이번 수련회 회비는 1인당 학생 {amount}, 청년 {amount}, 장년 {amount}이며 현장 등록도 가능합니다"
@@ -640,11 +675,180 @@ def test_a_slide_does_not_end_on_brackets_that_belong_to_the_words_after_them():
 
 
 def test_a_place_ending_in_eseo_is_not_a_pause_to_end_a_slide_on():
-    body = ("올해 청년부 겨울 수련회는 1월 15일(수)부터 17일(금)까지 2박 3일 동안 양평 수양관에서 열리며 첫째 날 저녁에는 "
-            "외부 강사님을 모시고 집회를 하고 둘째 날에는 조별 활동과 레크리에이션이 이어지니 회비 8만 원은 1월 5일까지 청년부 "
-            "계좌로 입금해 주시고 자세한 일정은 청년부 단톡방에 안내된 내용을 꼭 확인해 주세요")
-    res, texts = _cut("겨울 수련회", body, [_img("qr.png", 600, 600, "겨울 수련회")])
-    assert len(res.slides) == 3 and texts[0].endswith("양평 수양관에서 열리며"), texts  # not "…수양관에서" | "열리며…"
+    body = ("예배 후에는 온 성도가 함께하는 애찬이 준비되어 있으니 올해 성탄 예배는 찬양팀과 성가대와 주일학교 어린이들과 청년부 "
+            "중창단이 함께 준비한 순서와 함께 성탄의 기쁨을 나누는 시간으로 12월 25일(금) 오전 11시에 본당에서 드리며 새가족 "
+            "여러분도 부담 없이 오셔서 함께해 주시고 많은 관심과 기도 부탁드립니다")
+    _, texts = _cut("성탄 예배", body)
+    # Before its own verb a place is mid-phrase: not "…오전 11시에 본당에서" | "드리며 새가족 여러분도 …", though
+    # that takes one slide less.
+    assert [t.split()[-1] for t in texts[:-1]] == ["있으니", "드리며"], texts
+
+
+# Two words a line may split but a reader takes as one phrase, so no slide ends between them, though that takes
+# one more slide: a group acting as subject and what it does, a role and what it does, ~고 and its auxiliary verb.
+ONE_PHRASE = {
+    "새가족부에서 | 정성껏": (
+        "신년 감사 예배",
+        "올해 신년 감사 예배는 1월 3일(주일) 오후 7시에 본당에서 드리며 찬양팀의 특별 찬양과 청년부 중창단의 순서와 장년부 "
+        "성가대의 찬양과 주일학교 어린이들의 율동이 차례로 이어지고 예배를 마친 뒤에는 새가족부에서 정성껏 준비한 떡과 음료를 "
+        "예배에 오신 모든 분들께 나누어 드리는 시간이 준비되어 있으니 새가족 여러분도 부담 없이 오셔서 함께해 주시고 올 한 "
+        "해도 청년부와 새가족부를 위한 많은 관심과 기도 부탁드립니다",
+        ["이어지고", "있으니"],
+    ),
+    "교사로서 | 섬기실": (
+        "여름 성경학교",
+        "올해 여름 성경학교는 7월 마지막 주 금요일부터 주일까지 교육관에서 진행되니 유치부와 초등부와 중등부 각 반에서 "
+        "아이들과 말씀과 찬양을 함께 나눌 귀한 성경학교에 교사로서 섬기실 분들은 7월 첫 주까지 청년부실로 신청해 주시고 교사 "
+        "교육은 토요일 오후 2시에 교육관에서 진행되니 빠짐없이 참석해 주시고 많은 관심과 기도 부탁드립니다",
+        ["진행되니", "주시고"],
+    ),
+    "모집하고 | 있으니": (
+        "교사 모집",
+        "올해 여름 성경학교는 7월 마지막 주 금요일부터 주일까지 교육관에서 진행되며 작년보다 많은 아이들이 등록할 것으로 "
+        "보여 유치부와 초등부 아이들과 함께할 교사를 모집하고 있으니 청년들은 7월 첫 주까지 청년부실로 신청해 주시고 교사 "
+        "교육은 토요일 오후 2시에 빠짐없이 참석해 주시고 많은 관심과 기도 부탁드립니다",
+        ["있으니"],
+    ),
+    "드리고 | 난 후": (
+        "성탄 축제",
+        "올해 청년부 성탄 축제는 12월 20일(주일) 오후 2시에 본당에서 열리며 예배를 드리고 난 후 바로 교육관으로 이동해 "
+        "성탄 축제 리허설을 하니 유치부와 초등부 어린이들의 성탄 발표와 중등부의 연극이 차례로 이어지고 작년보다 많은 분들이 "
+        "함께할 것으로 보여 자리가 부족할 수 있으니 참석하실 분들은 12월 13일까지 아래 QR코드로 신청해 주시고 많은 관심과 "
+        "기도 부탁드립니다",
+        ["하니", "있으니"],
+    ),
+    "섬기고 | 계셨던": (
+        "성탄 축제",
+        "올해 청년부 성탄 축제는 12월 20일(주일) 오후 2시에 본당에서 열리며 그동안 주일학교 교사로 섬기고 계셨던 분들께 "
+        "작은 감사 선물을 드리니 유치부와 초등부 어린이들의 성탄 발표와 중등부의 연극이 차례로 이어지고 작년보다 많은 분들이 "
+        "함께할 것으로 보여 자리가 부족할 수 있으니 참석하실 분들은 12월 13일까지 아래 QR코드로 신청해 주시고 많은 관심과 "
+        "기도 부탁드립니다",
+        ["드리니", "있으니"],
+    ),
+    "찬양대에서 | 새로": (
+        "성탄 축제",
+        "올해 청년부 성탄 축제는 12월 20일(주일) 오후 2시에 본당에서 열리며 유치부와 초등부 어린이들의 성탄 발표와 중등부의 "
+        "연극이 차례로 이어지고 찬양대에서 새로 준비한 성탄 찬양을 예배 시작 전에 다 같이 부르니 작년보다 많은 분들이 함께할 "
+        "것으로 보여 자리가 부족할 수 있으니 예배 후에는 온 성도가 함께하는 애찬이 교육관 지하 식당에 준비되어 있으니 신청은 "
+        "아래 QR코드로 해 주시면 됩니다",
+        ["이어지고", "있으니"],
+    ),
+    "학생회에서 | 정성껏": (
+        "성탄 축제",
+        "올해 청년부 성탄 축제는 12월 20일(주일) 오후 2시에 본당에서 열리며 유치부와 초등부 어린이들의 성탄 발표와 중등부의 "
+        "연극이 차례로 이어지고 학생회에서 정성껏 준비한 성탄 선물을 예배 후에 나누어 드리니 작년보다 많은 분들이 함께할 "
+        "것으로 보여 자리가 부족할 수 있으니 예배 후에는 온 성도가 함께하는 애찬이 교육관 지하 식당에 준비되어 있으니 신청은 "
+        "아래 QR코드로 해 주시면 됩니다",
+        ["이어지고", "있으니"],
+    ),
+}
+
+
+@pytest.mark.parametrize("phrase", ONE_PHRASE)
+def test_a_slide_does_not_end_inside_what_a_reader_takes_as_one_phrase(phrase):
+    title, body, cuts = ONE_PHRASE[phrase]
+    _, texts = _cut(title, body)
+    assert [t.split()[-1] for t in texts[:-1]] == cuts, texts
+
+
+def test_a_slide_does_not_end_between_a_verb_and_the_auxiliary_after_it_even_beside_a_qr_code():
+    body = ("올해 성탄절에는 청년부가 교회 근처에 홀로 계신 어르신들을 찾아가 따뜻한 도시락과 작은 선물을 전해 드리려고 하는데 "
+            "작은 정성을 모아 이웃을 돕고 싶은 분들은 12월 13일까지 아래 QR코드로 신청해 주시고 도시락 포장은 12월 24일(목) "
+            "오전 10시에 교육관에서 함께하니 시간 되시는 분들은 꼭 와 주세요")
+    _, texts = _cut("성탄 나눔", body, [_img("qr.png", 600, 600, "성탄 나눔 신청")])
+    assert [t.split()[-1] for t in texts[:-1]] == ["하는데", "주시고"], texts  # not "…이웃을 돕고" | "싶은 분들은 …"
+
+
+@pytest.mark.parametrize("word, after, one", [
+    ("모집하고", "있으니", True), ("돕고", "싶은", True), ("기도하고", "계시니", True), ("끝나고", "나서는", True),
+    ("섬기고", "계셨던", True), ("기다리고", "계세요", True), ("마치고", "난", True), ("끝나고", "났을", True),
+    ("나누려고", "합니다", True), ("드리려고", "하는데", True), ("모이려고", "할", True),  # ~려고 and 하다
+    ("신청하고", "회비는", False), ("기도하고", "계획을", False), ("있고", "둘째", False),  # a new clause after ~고
+    ("마치고", "난방은", False), ("기도하고", "말씀을", False), ("드리려고", "한복을", False),
+    ("교사로서", "섬기실", True), ("새가족부에서", "정성껏", True), ("찬양팀에서", "준비한", True),
+    ("찬양대에서", "새로", True), ("임원회에서", "결정한", True), ("목장에서", "준비한", True), ("3교구에서", "준비한", True),
+    ("학생회에서", "정성껏", True), ("임원단에서", "결정한", True), ("운영진에서", "준비한", True),
+    ("소그룹에서", "준비한", True), ("셀에서", "준비한", True),
+    ("수련회에서", "받은", False), ("청년부실에서", "3개", False),  # an event or a room is a place, not a group
+    ("학생회관에서", "3개", False), ("강단에서", "말씀을", False),
+    ("본당에서", "드리며", True), ("청년부실에서", "모이니", True), ("본당에서", "교육관까지", True),
+    ("교육관에서", "3개", False),  # a place before a clause of its own
+])
+def test_which_two_words_a_reader_takes_as_one_phrase(word, after, one):
+    from abad.ads import _one_phrase
+
+    assert _one_phrase(word, after) is one
+
+
+@pytest.mark.parametrize("title, body, first_ends_with", [
+    ("신년 감사 예배", "신년 감사 예배는 1월 3일(주일) 오후 7시에 본당에서 드리며 찬양팀의 특별 찬양과 청년부 중창단의 순서가 "
+     "이어지고 새가족부에서 정성껏 준비한 떡과 음료를 예배에 오신 모든 분들께 나누어 드리니 참석하실 분들은 12월 27일까지 "
+     "아래 QR코드로 신청해 주시고 많은 관심과 기도 부탁드립니다", "나누어 드리니"),
+    ("성탄 예배", "작년보다 많은 분들이 함께할 것으로 보여 자리가 부족할 수 있으니 예배 후에는 교육관에서 따뜻한 차와 간식을 "
+     "나누니 올해 성탄 예배는 12월 25일(금) 오전 11시에 본당에서 드리며 참석하실 분들은 12월 18일까지 아래 QR코드로 신청해 "
+     "주시고 많은 관심과 기도 부탁드립니다", "본당에서 드리며"),
+])
+def test_a_piece_away_from_the_qr_code_is_cut_for_the_full_width(title, body, first_ends_with):
+    # Measured beside the code, the first piece would have to end mid-phrase to fit two slides ("…새가족부에서" |
+    # "정성껏 준비한 …", "…본당에서" | "드리며 …"); it will have the full width, where it ends at a pause.
+    res, texts = _cut(title, body, [_img("qr.png", 600, 600, "신청")])
+    assert len(texts) == 2 and texts[0].endswith(first_ends_with), texts
+    assert [s.qr is not None for s in res.slides] == [False, True] and {s.size for s in res.slides} == {37.0}
+
+
+QR_PARA = ("올해 청년부 성탄 축제는 12월 20일(주일) 오후 2시에 본당에서 열리며 아이들과 함께할 교사를 모집하고 있으니 올해 처음 "
+           "오신 새가족 여러분도 부담 없이 오셔서 함께해 주시고 자세한 순서는 단톡방을 확인해 주시고 관심 있는 분들은 아래 "
+           "QR코드로 신청해 주세요")
+
+
+@pytest.mark.parametrize("short", ["- 일시: 12월 20일(주일) 오후 2시", "- 장소: 교육관 3층 세미나실", "많은 관심과 기도 부탁드립니다"])
+def test_a_short_paragraph_before_a_cut_one_shares_the_slide_of_its_first_piece(short):
+    # Filled to five lines at the full width, the first piece would leave the short paragraph a slide of its own, one
+    # more than the sentence alone takes.
+    alone, _ = _cut("성탄 축제", QR_PARA, [_img("qr.png", 600, 600, "신청")])
+    res, texts = _cut("성탄 축제", f"{short}\n{QR_PARA}", [_img("qr.png", 600, 600, "신청")])
+    assert len(res.slides) == len(alone.slides) == 2, texts
+    assert res.slides[0].paragraphs[0] == [short] and res.slides[1].qr is not None
+    assert texts[0].endswith("모집하고 있으니"), texts  # still at a pause
+
+
+def test_a_short_paragraph_after_a_cut_one_shares_the_slide_of_its_last_piece():
+    body = ("새가족부에서 정성껏 준비한 선물을 나누어 드리고 작년보다 많은 분들이 함께할 것으로 보여 자리가 부족할 수 있으니 회비는 "
+            "1인당 2만 원이며 현장 결제는 어려우니 미리 입금해 주시고 올해 처음 오신 새가족 여러분도 부담 없이 오셔서 함께해 "
+            "주시고 관심 있는 분들은 아래 QR코드로 신청해 주세요\n- 장소: 교육관 3층 세미나실")
+    res, texts = _cut("성탄 축제", body, [_img("qr.png", 600, 600, "신청")])
+    assert len(res.slides) == 2 and res.slides[1].qr is not None, texts
+    assert res.slides[1].paragraphs[-1] == ["- 장소: 교육관 3층 세미나실"]
+    assert texts[0].endswith("입금해 주시고"), texts
+
+
+@pytest.mark.parametrize("before, after, head, tail", [
+    (["- 장소: 교육관 3층 세미나실"], [], (1, 1), None),
+    (["- 장소: 교육관 3층 세미나실", "- 회비: 2만 원"], [], (2, 2), None),  # alone, both take a slide
+    ([], ["많은 관심과 기도 부탁드립니다"], None, (1, 1)),
+    (["- 장소: 교육관 3층 세미나실"], ["많은 관심과 기도 부탁드립니다"], (1, 1), (1, 1)),
+    # The short line shares the slide of the four lines before it already: no room is asked for.
+    (["그동안 주일학교 교사로 섬기고 계셨던 분들께 작은 선물을 드리니 올해 처음 오신 새가족 여러분도 부담 없이 오셔서 함께해 "
+      "주시고 자세한 순서는 단톡방을 확인해 주세요", "- 회비: 2만 원"], [], None, None),
+    ([], [], None, None),
+])
+def test_only_paragraphs_that_would_take_a_slide_of_their_own_ask_a_cut_one_for_room(before, after, head, tail):
+    from abad.ads import _room_beside
+
+    paras = [AdPara("list" if t.startswith("-") else "prose", [t]) for t in before] + [AdPara("prose", [QR_PARA])]
+    paras += [AdPara("prose", [t]) for t in after]
+    k = len(before)
+    whole = [_fit_group([p], j == k) is not None for j, p in enumerate(paras)]
+    assert not whole[k]
+    assert (_room_beside(paras, whole, k, k, -1), _room_beside(paras, whole, k, k, 1)) == (head, tail)
+
+
+def test_after_seo_a_slide_ends_at_the_next_clause_instead():
+    # ~서 leads into the verb after it: "…오셔서" | "함께해 주시고 …" reads worse than a cut after ~고.
+    body = ("찬양팀으로서 성탄 예배를 섬기실 분들은 이번 주 토요일 연습에 꼭 와 주시고 올해 처음 오신 새가족 여러분도 부담 없이 "
+            "오셔서 함께해 주시고 예배 후에는 온 성도가 함께하는 애찬이 준비되어 있으니 관심 있는 분들은 아래 QR코드로 신청해 주세요")
+    _, texts = _cut("성탄 예배", body, [_img("qr.png", 600, 600, "성탄 예배 신청")])
+    assert len(texts) == 2 and texts[0].endswith("오셔서 함께해 주시고"), texts
 
 
 @pytest.mark.parametrize("tilde", ["~", "～", "〜"])
@@ -710,7 +914,36 @@ def test_a_tone_tilde_stays_with_its_words_whatever_marks_it(tone):
                                   "청년부 겨울 수련회 등록은 1월 15일(금) ~ 17일(주일) 교육관 1층 로비에서 받습니다",
                                   "점심 식사는 주일 예배 후~ 오후 2시까지 교육관 지하 식당에서 드실 수 있습니다",
                                   "올해 성탄 바자회는 오전~ 오후 내내 본당 앞마당에서 열리니 많이 들러 주세요",
-                                  "이번 주 토요일 청년부 대청소는 10시~ 정오까지 교육관 전체에서 진행됩니다"])
+                                  "이번 주 토요일 청년부 대청소는 10시~ 정오까지 교육관 전체에서 진행됩니다",
+                                  # The end of a range after a word that leads it, or a word ending in 까지 close by.
+                                  "- 일시: 12월 31일(목) 밤 10시 30분 ~ 익일 새벽 1시",
+                                  "청년부 겨울 수련회 참가 대상은 만 19세 ~ 만 39세 청년이며 새가족도 누구나 함께할 수 있습니다",
+                                  "송구영신 예배 후 떡국 나눔은 12월 31일(목) 밤 11시 ~ 다음 날 오전 1시까지 교육관에서 진행됩니다",
+                                  "성탄 트리 장식은 12월 20일(주일) ~ 성탄절 전날까지 본당에 전시되니 오가며 많이 구경해 주시고 "
+                                  "마음에 드는 장식에 투표해 주세요",
+                                  "성탄 칸타타 연습은 12월 20일(주일) 오후 7시 ~ 예배 끝날 때까지 본당에서 진행되니 성가대원은 "
+                                  "모두 참석해 주세요",
+                                  # 유아 is a noun, not a word drawn out like 주세요오: a range.
+                                  "여름 성경학교 등록은 유아 ~ 초등부 어린이 누구나 할 수 있으니 교육관에서 신청해 주세요",
+                                  # An end led by 새해 or 내년, a school year, a word in 까지 four words on.
+                                  "송구영신 기도회는 12월 31일(목) 밤 11시 ~ 새해 1월 1일(금) 새벽 1시 본당에서 드리니 많이 "
+                                  "참석해 주세요",
+                                  "청년부 겨울 방학 특별 새벽기도회는 12월 28일(월) ~ 내년 1월 2일(토) 매일 새벽 5시 30분에 본당에서 "
+                                  "드립니다",
+                                  "청년부 겨울 수련회 참가 대상은 중1 ~ 고3 학생과 청년이며 새가족도 누구나 함께할 수 있으니 신청해 "
+                                  "주세요",
+                                  "성탄 칸타타 연습은 12월 20일(주일) 오후 7시 ~ 모든 순서가 끝날 때까지 본당 성가대석에서 진행되니 "
+                                  "모두 참석해 주세요",
+                                  # A day told by the word before it, or an end led by 이튿날, 다음 주, 첫 or a feast.
+                                  "성탄 트리 장식은 12월 20일(주일) ~ 성탄절 당일 본당 로비에서 진행되니 많은 참여 부탁드립니다",
+                                  "바자회 물품은 12월 13일(주일) ~ 바자회 전날 교육관 1층 로비에서 받으니 많은 협조 부탁드립니다",
+                                  "청년부 수련회는 12월 26일(금) 오후 ~ 이튿날 오전 수양관에서 열리며 자세한 일정은 단톡방을 "
+                                  "확인해 주세요",
+                                  "교사 신청 기간은 12월 6일(주일) ~ 다음 주 토요일이며 신청하신 분들은 교사 교육에 꼭 참석해 "
+                                  "주세요",
+                                  "새해 특별 새벽기도회는 1월 4일(월) ~ 첫 주일 새벽 본당에서 드리니 많은 참여 부탁드립니다",
+                                  "성탄 축제 리허설은 12월 24일(목) 오후 ~ 성탄절 아침 본당에서 진행되니 찬양팀은 미리 모여 "
+                                  "주세요"])
 def test_a_range_tilde_never_ends_a_line(text):
     for size in BODY_SIZES:
         for qr in (False, True):
@@ -720,21 +953,23 @@ def test_a_range_tilde_never_ends_a_line(text):
             assert not any(line.endswith("~") for line in lines), (size, qr, lines)
 
 
-@pytest.mark.parametrize("day", ["31일(목)", "12월 31일(목),", "12월 31일 목요일", "[12월 31일]", "12월 31일（목）",
-                                 "(12월 31일, 목)"])
-def test_a_day_stays_on_the_line_of_its_time_in_any_form(day, monkeypatch):
+@pytest.mark.parametrize("day, time", [("31일(목)", "오후 2시"), ("12월 31일(목),", "오후 2시"), ("12월 31일 목요일", "오후 2시"),
+                                       ("[12월 31일]", "오후 2시"), ("12월 31일（목）", "오후 2시"), ("(12월 31일, 목)", "오후 2시"),
+                                       ("12월 20일 주일", "오후 2시"), ("12월 20일(주일)", "점심 12시"),
+                                       ("12월 20일(주일)", "정오")])
+def test_a_day_stays_on_the_line_of_its_time_in_any_form(day, time, monkeypatch):
     import re
 
     from abad import ads
 
-    texts = (f"청년부 새해 첫 모임이 송구영신 예배일 {day} 오후 2시에 교육관 3층 세미나실에서 있습니다",
-             f"성탄 칸타타 리허설은 {day} 오후 2시에 본당에서 진행되니 성가대원은 모두 참석해 주세요")
+    texts = (f"청년부 새해 첫 모임이 송구영신 예배일 {day} {time}에 교육관 3층 세미나실에서 있습니다",
+             f"성탄 칸타타 리허설은 {day} {time}에 본당에서 진행되니 성가대원은 모두 참석해 주세요")
     caps = [ad_body_capacity_em(size, qr) for size in BODY_SIZES for qr in (False, True)]
     wraps = [(text, cap, wrap_text(text, cap)) for text in texts for cap in caps]
     # Split only where together they would take one more line: forced together, they do.
-    monkeypatch.setattr(ads, "PROTECTED", [*ads.PROTECTED, re.compile(re.escape(day) + r"\s+오후 2시")])
+    monkeypatch.setattr(ads, "PROTECTED", [*ads.PROTECTED, re.compile(re.escape(day) + r"\s+" + re.escape(time))])
     for text, cap, lines in wraps:
-        if any(a.endswith(day) and b.startswith("오후 2시") for a, b in zip(lines, lines[1:])):
+        if any(a.endswith(day) and b.startswith(time) for a, b in zip(lines, lines[1:])):
             assert len(wrap_text(text, cap)) > len(lines), lines
 
 
@@ -760,7 +995,8 @@ def test_words_kept_together_never_take_a_line(monkeypatch):
     texts = [f"{start} {middle} {end}"
              for start in ("청년부 송구영신 예배는 이번 달", "성탄 칸타타 마지막 리허설은")
              for middle in ("31일(목) 오후 2시에", "12월 31일 목요일 오후 2시에", "[12월 31일] 오전 11시에",
-                            "12월 31일(목), 오후 2시에", "(12월 31일, 목) 오전 11시에", "이번 주 월요~ 금요 새벽 5시에")
+                            "12월 31일(목), 오후 2시에", "(12월 31일, 목) 오전 11시에", "이번 주 월요~ 금요 새벽 5시에",
+                            "12월 20일 주일 오후 2시에")
              for end in ("본당 2층 대예배실에서 드리니 많이 참석해 주세요",
                          "교육관 3층 세미나실에서 있으니 순서를 맡은 분들은 늦지 않게 와 주세요")]
     caps = [ad_body_capacity_em(size, qr) for size in BODY_SIZES for qr in (False, True)]
@@ -795,6 +1031,43 @@ def test_an_open_ended_time_breaks_before_its_place_in_brackets():
     "다들 성탄 축제 준비하느라 정말 수고 많았지~ 12월 20일(주일) 오후 2시에 본당에서 꼭 만나요",
     "새가족 환영회에 친구들도 꼭 데려와줘~ 12월 20일(주일) 오후 2시 교육관 3층 세미나실이에요",
     "이번 주일에는 오랜만에 다 같이 모여~ ^^ 오후 2시에 본당에서 성탄 축제가 시작합니다",
+    # 자 ends nouns too (초보자 ~ 중급자), but with no space before the tilde it is this casual ending, and with one
+    # it is too when the word is plainly "let's" or a time comes next, which no person ranges to.
+    "예배 끝나고 다 같이 떡볶이 먹으러 가자~ 4시에 교육관에서 기다릴게요 늦지 않게 와 주세요",
+    "이번 겨울에도 다 같이 수련회 가자 ~ 신청은 1월 5일까지 아래 QR코드로 하시면 됩니다",
+    "이번 주 토요일에는 청년부 다 같이 모이자 ~ 오후 2시에 청년부실에서 성탄 축제 마지막 준비를 합니다",
+    "올해 마지막 청년부 모임이니 다 같이 만나자 ~ 12월 27일(주일) 오후 2시에 본당 앞마당에서 기다릴게요",
+    "이번 주일 예배 후에 청년부 다 같이 모이자 ~ 맛있는 간식과 작은 선물을 준비했으니 새가족 친구들도 꼭 데려와 주세요",
+    "새해에도 기쁜 마음으로 찬양을 부르자 ~ 찬양팀은 토요일 연습에 늦지 않게 와 주시고 많은 기도 부탁드립니다",
+    "이번 수련회에서 마음껏 즐기자 ~ 회비는 1인당 2만 원이며 신청은 아래 QR코드로 해 주시면 됩니다",
+    "올해 겨울 수련회도 다 같이 힘차게 달려가자 ~ 신청은 아래 QR코드로 하시면 되고 회비는 현장에서 받습니다",
+    # 네 ends no noun a range starts from, spaced or not.
+    "성탄 칸타타 연습 정말 수고 많았네 ~ 다음 주 토요일 오후 3시에 교육관에서 마지막 리허설이 있어요",
+    "벌써 올해도 한 해가 다 갔네 ~ 남은 한 주도 청년부 모두 건강하게 지내고 주일에 본당에서 만나요",
+    # Drawn out, or a cheer.
+    "새가족 환영회에 많이 와 주세요오~ 맛있는 간식과 작은 선물이 준비되어 있으니 부담 없이 오셔서 함께해 주세요",
+    "이번 수련회 신청 마감이 얼마 안 남았어요 서둘러 주세요옹~ 1월 5일까지 아래 QR코드로 신청할 수 있습니다",
+    "수련회 준비팀 모두 정말 수고 많으셨습니다 화이팅~ 다음 주에도 기쁜 마음으로 교육관에서 다 같이 만나요",
+    "겨울 수련회 준비하느라 모두 고생 많았어요 파이팅~ 다음 주 토요일 오후 2시에 청년부실에서 마지막 점검을 해요",
+    "성탄 축제 끝나고 다 같이 떡볶이 먹으러 가즈아~ 4시에 교육관에서 기다릴게요 늦지 않게 와 주세요",
+    "올해도 청년부를 위해 기도해 주신 모든 분들께 감사드려요 할렐루야~ 다음 주에도 기쁜 마음으로 만나요",
+    "올 한 해도 청년부와 함께해 주신 모든 분들께 감사드려요 아멘~ 다음 주일 오후 2시에 본당에서 다 같이 감사 예배를 드려요",
+    "올 한 해도 청년부와 함께해 주셔서 감사합니다 메리 크리스마스~ 12월 25일(금) 오전 11시 성탄 예배에서 만나요",
+    "올해 성탄 축제도 최고~ 다음 주 토요일 오후 3시에 교육관에서 마지막 리허설이 있으니 순서를 맡은 분들은 와 주세요",
+    "새가족 여러분 환영~ 예배 후 교육관 1층 로비에서 작은 환영 모임이 있으니 다 같이 와 주세요",
+    "이번 주 금요일 청년부 모임에 다 모여라~~ 맛있는 간식이 준비되어 있으니 많이 와 주세요",
+    "수련회 준비하느라 다들 고생했어 진짜 대박~ 다음 주에도 기쁜 마음으로 본당에서 만나요",
+    "성탄 칸타타 준비팀 모두 홧팅~ 다음 주 토요일 오후 3시에 교육관에서 마지막 리허설이 있어요",
+    "올 한 해도 청년부를 위해 기도해 주신 모든 분들께 감사드려요 샬롬~ 다음 주일에 본당에서 다 같이 만나요",
+    "청년부 새가족 여러분의 등록을 진심으로 축하~ 12월 20일(주일) 오후 2시에 교육관에서 환영회가 있어요",
+    "이번 주 금요일 청년부 모임에 맛있는 간식이 준비되어 있으니 다 같이 고고~ 3시에 교육관 1층 로비에서 만나요",
+    "성탄 축제 준비로 다들 수고 많으셨어요 이번 주도 렛츠고~ 12월 20일(주일) 오후 2시에 본당에서 모여요",
+    "새가족 환영회가 이번 주일에 청년부실에서 열립니다 청년부 출동~ 2부 예배 후에 다 같이 모여 주세요",
+    "드디어 겨울 수련회가 다가왔어요 얏호~ 1월 15일(금) 오후 2시에 교육관 앞에서 출발합니다",
+    # More let's-forms, spaced from the tilde.
+    "이번 주 금요일 저녁에도 청년부실에서 다 같이 힘내자 ~ 맛있는 간식도 넉넉히 준비했으니 친구들과 함께 와 주세요",
+    "올해 마지막 모임이니 모두 끝까지 즐겁게 지내자 ~ 새가족 여러분도 부담 없이 오셔서 함께해 주세요",
+    "이번 성탄 축제도 우리 손으로 직접 만들자 ~ 소품 준비는 청년부실에서 함께하니 많이 와 주세요",
 ])
 def test_a_casual_ending_keeps_its_tone_tilde_even_before_a_time(text):
     for size in BODY_SIZES:
@@ -805,13 +1078,44 @@ def test_a_casual_ending_keeps_its_tone_tilde_even_before_a_time(text):
 
 
 @pytest.mark.parametrize("text", ["청년부 신년 특별새벽기도회는 새해~ 1월 9일(금)까지 매일 새벽 5시 30분에 본당에서 드리니 많이 참석해 주세요",
-                                  "청년부 송년 감사 편지는 올해~ 12월 27일(주일)까지 교육관 1층 로비의 우체통에 넣어 주시면 됩니다"])
+                                  "청년부 송년 감사 편지는 올해~ 12월 27일(주일)까지 교육관 1층 로비의 우체통에 넣어 주시면 됩니다",
+                                  "찬양팀 기타 교실은 매주 토요일 오후 2시에 교육관에서 열리며 기타를 처음 잡아 보는 초보자 ~ "
+                                  "중급자 누구나 참여할 수 있습니다",
+                                  "새가족 환영회는 새신자 ~ 등록 1년 차 성도 누구나 함께할 수 있으니 부담 없이 청년부실로 와 주세요",
+                                  "주일학교 교사 모임은 봉사 첫해 ~ 3년 차 선생님들이 12월 27일(주일) 오후 2시에 교육관에서 "
+                                  "함께하니 꼭 참석해 주세요"])
 def test_a_noun_that_ends_like_a_casual_word_still_starts_a_range(text):
-    # 새해 and 올해 end like 축하해, but a range starts there: its tilde stays with the end of the range.
+    # 새해, 올해 and 첫해 end like 축하해, and with a space before the tilde 초보자 and 새신자 like 가자, but a range
+    # starts there: its tilde stays with the end of the range.
     for size in BODY_SIZES:
         for qr in (False, True):
             lines = wrap_text(text, ad_body_capacity_em(size, qr))
             assert not any(line.endswith("~") for line in lines), (size, qr, lines)
+
+
+@pytest.mark.parametrize("word, tone", [
+    ("기도하자", True), ("모이자", True), ("만나자", True), ("나누자", True), ("드리자", True), ("즐기자", True),
+    ("가자", True), ("달려가자", True), ("돌아오자", True), ("해보자", True), ("먹자", True),
+    ("힘내자", True), ("보내자", True), ("지내자", True), ("만들자", True), ("뛰자", True), ("마시자", True),
+    ("외우자", True), ("채우자", True), ("살자", True), ("말자", True), ("가보자", True), ("나가자", True),
+    ("힘내보자", True), ("놀러가자", True),
+    ("초보자", False), ("새신자", False), ("참가자", False), ("후보자", False), ("봉사자", False), ("기자", False),
+    ("안내자", False), ("배우자", False),
+])
+def test_a_spaced_tilde_after_ja_is_a_tone_only_after_lets(word, tone):
+    # With a space before the tilde and no time after it, 자 is "let's" only on a verb: after a person a range starts.
+    from abad.ads import _scored
+
+    assert ("~" not in _scored(f"이번 겨울 수련회 {word} ~ 자세한 내용은 단톡방을 확인해 주세요")) is tone
+
+
+def test_a_slide_does_not_end_inside_a_range_between_two_nouns():
+    body = ("찬양팀 기타 교실은 12월 5일(토)부터 매주 토요일 오후 2시에 교육관 3층 세미나실에서 열리며 기타를 처음 잡아 보는 "
+            "초보자 ~ 중급자 누구나 참여할 수 있고 기타가 없는 분들께는 교회에서 연습용 기타를 빌려 드리니 관심 있는 분들은 "
+            "아래 QR코드로 신청해 주시고 궁금한 점은 찬양팀 단톡방에 남겨 주세요")
+    _, texts = _cut("찬양팀 기타 교실", body, [_img("qr.png", 600, 600, "기타 교실 신청")])
+    assert len(texts) == 2
+    assert texts[0].endswith("참여할 수 있고")  # not "…초보자 ~" | "중급자 누구나 …"
 
 
 @pytest.mark.parametrize("days", ["월요~ 금요", "화요~ 목요", "월요일 ~ 금요일", "(월)~(금)", "월~금"])
@@ -835,7 +1139,18 @@ def test_a_range_of_weekdays_stays_on_one_line_if_it_can(days, monkeypatch):
 @pytest.mark.parametrize("text", ["성탄 찬양 연습은 12월 20일(주일) 본당에서 오전 10시~ 진행됩니다",
                                   "성탄 찬양 연습은 12월 20일(주일) 청년부실 오후 2시~ 모입니다",
                                   "성탄 찬양 연습은 12월 20일(주일) 본당 2층 저녁 7시~ 시작합니다",
-                                  "성탄 찬양 연습은 12월 20일(주일) 오후 2시~ 교육관 3층 세미나실에서 있습니다"])
+                                  "성탄 찬양 연습은 12월 20일(주일) 오후 2시~ 교육관 3층 세미나실에서 있습니다",
+                                  # 까지 ends the way from 본당, not a range from 10
+                                  "성탄 찬양 연습은 12월 20일(주일) 오전 10시~ 본당에서 교육관까지 자리를 옮기며 진행됩니다",
+                                  # nor, after a clause ends, how long it goes on
+                                  "청년부 성탄 바자회는 12월 19일(토) 오전 10시~ 시작되며 오후까지 교육관 1층 로비에서 열리니 많이 "
+                                  "들러 주세요",
+                                  "청년부 대청소는 이번 주 토요일 오전 10시~ 진행하며 점심까지 함께 먹으니 많이 와 주세요",
+                                  # 당일 after a clause ends, or in 당일치기, ends no range
+                                  "청년부 성탄 바자회는 12월 19일(토) 오전 10시~ 시작되니 당일 교육관 1층 로비로 많이 들러 "
+                                  "주세요",
+                                  "청년부 가을 소풍은 이번 주 토요일 오전 9시~ 당일치기로 다녀오니 늦지 않게 교육관 앞으로 와 "
+                                  "주세요"])
 def test_an_open_ended_time_keeps_its_tilde_before_a_verb_or_a_place(text):
     # "오전 10시~" is from 10 on: no end of a range follows, so no line starts with its tilde.
     for size in BODY_SIZES:
@@ -849,6 +1164,30 @@ def test_a_range_between_two_words_may_still_break_before_its_tilde():
     # Not "유아~초등" moved whole to the next line, which takes one more.
     lines = wrap_text("이번 주 토요일 청년부 대청소는 유아~초등 3학년 교육관 전체에서 진행됩니다", ad_body_capacity_em(34.0, True))
     assert lines == ["이번 주 토요일 청년부 대청소는 유아", "~초등 3학년 교육관 전체에서 진행됩니다"]
+
+
+@pytest.mark.parametrize("text, surely", [
+    ("청년부 겨울 수련회 참가 대상은 만 19세 ~ 만 39세 청년입니다", True),  # the end of a range follows
+    ("성탄 트리는 12월 20일(주일) ~ 성탄절 전날까지 본당에 전시됩니다", True),
+    ("찬양팀 기타 교실은 초보자 ~ 중급자 누구나 함께합니다", True),  # apart from a word that is no time
+    ("성탄 찬양 연습은 오전 10시 ~ 진행됩니다", False),  # from 10 on
+    # A tone these rules do not know, stuck to its word with plain words after it.
+    ("다음 주일은 청년부 새가족 환영 주일~ 예배 후 교육관에서 모입니다", False),
+    ("이번 주 토요일 교육관 앞에서 수련회 출발~ 자세한 내용은 단톡방을 확인해 주세요", False),
+])
+def test_only_a_tilde_that_surely_joins_a_range_is_kept_from_the_end_of_a_line(text, surely):
+    from abad.ads import _scored, _surely_a_range
+
+    scored = _scored(text)
+    assert _surely_a_range(scored, scored.index("~")) is surely
+
+
+def test_a_tilde_these_rules_cannot_read_may_end_a_line():
+    # Kept from a line's end like a range tilde, it would end the first line mid-phrase: "…환영 주일~ 예배 후" |
+    # "교육관 1층 로비에서 …".
+    text = "다음 주일은 청년부 새가족 환영 주일~ 예배 후 교육관 1층 로비에서 작은 환영 모임이 있으니 다 같이 와 주세요"
+    assert wrap_text(text, ad_body_capacity_em(33.0, False)) == [
+        "다음 주일은 청년부 새가족 환영 주일~", "예배 후 교육관 1층 로비에서 작은 환영 모임이 있으니", "다 같이 와 주세요"]
 
 
 def test_a_long_run_of_tildes_is_quick():
